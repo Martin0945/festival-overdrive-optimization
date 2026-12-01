@@ -1,23 +1,24 @@
 ﻿<#
-Overdrive overlay pro Fortnite Festival (bez instalace, Windows PowerShell 5.1).
+Overdrive overlay for Fortnite Festival (nothing to install, Windows PowerShell 5.1).
 
-Spuštění (z PowerShellu ve složce projektu):
-    powershell -ExecutionPolicy Bypass -File overlay.ps1
-Parametry: -Json overlay.json  -OdKey Space  -Lanes "D,F,J,K,L"  -X/-Y pozice okna (-1 = výchozí)
-           -Compact     malé okno vedle dráhy u hit linie: velké 3 – 2 – 1 – TEĎ v barvě noty
-           -NoSound     bez zvukového odpočtu (jinak 3 kliky na doby před aktivací + vysoký tón na notě)
-           -AudioLeadMs o kolik dřív pustit zvuk (zpoždění zvuku ve Windows, výchozí 60; zní-li tón pozdě, zvyš)
-           -Volume      hlasitost 0–1 (výchozí 0.6)
-           -CountEvery  po kolika dobách klik odpočtu (výchozí 2 ≈ 0,76 s při 158 BPM; 1 = každá doba)
-           -CountClicks počet kliků před tónem (výchozí 3)
-           -WarnS       hluboký varovný tón tolik sekund před aktivací (výchozí 4, 0 = vypnuto)
+Start (from PowerShell in the project folder):
+    powershell -ExecutionPolicy Bypass -File overlay.ps1 -Json overlay_SONG.json
+Options:   -Json overlay.json  -OdKey Space  -Lanes "D,F,J,K,L"  -X/-Y window position (-1 = default)
+           -Compact     small window next to the highway at the hit line: big 3 - 2 - 1 - NOW in the note colour
+           -NoSound     no audio count-in (otherwise a warning tone, clicks before the activation and a high tone on the note)
+           -AudioLeadMs play sounds this much earlier (Windows audio latency, default 60; raise it if the tone is late)
+           -Volume      volume 0-1 (default 0.6)
+           -CountEvery  beats between count-in clicks (default 2, about 0.76 s at 158 BPM; 1 = every beat)
+           -CountClicks number of clicks before the tone (default 3)
+           -WarnS       low warning tone this many seconds before the activation (default 4, 0 = off)
 
-Ovládání (funguje i když je aktivní hra):
-    F8  = připravit / restart (zmáčkni v lobby nebo během odpočtu před písničkou)
-    F10 = zavřít overlay
-Synchronizace: první úhoz do D/F/J/K/L po F8 = první nota písničky. Další úhozy čas průběžně dolaďují
-(medián odchylek od not). Hra musí běžet v režimu „okno na celou obrazovku“ (ne exkluzivní fullscreen).
-Po písničce se zobrazí vyhodnocení a uloží se log overlay_log_*.csv (pošli ho Claudovi).
+Keys (work while the game has focus):
+    F8  = get ready / restart (press it in the lobby or during the countdown before the song)
+    F10 = close the overlay
+Sync: the first press of D/F/J/K/L after F8 is the first note of the song. Later presses keep fine-tuning the clock
+(median offset from the notes). The game must run in Windowed Fullscreen (not exclusive fullscreen).
+After the song the overlay shows a summary and saves overlay_log_*.csv (key press times).
+The on-screen texts are in Czech.
 #>
 param(
     [string]$Json = (Join-Path $PSScriptRoot "overlay.json"),
@@ -397,5 +398,5 @@ $odVk = [int][System.Windows.Forms.Keys]$OdKey
 [OdOverlay]::LeadS = $AudioLeadMs / 1000.0; [OdOverlay]::Volume = $Volume
 [OdOverlay]::CountEvery = $CountEvery; [OdOverlay]::CountClicks = $CountClicks; [OdOverlay]::WarnS = $WarnS
 [OdOverlay]::ASpb = [double[]]@($A | ForEach-Object { if ($_.spb) { [double]$_.spb } else { 0.0 } })
-Write-Host ("Noty: {0}, aktivace: {1}, OD klavesa: {2}, drahy: {3}. F8 = pripravit, F10 = zavrit." -f $noteT.Length, $aT.Length, $OdKey, $Lanes)
+Write-Host ("Notes: {0}, activations: {1}, OD key: {2}, lanes: {3}. F8 = get ready, F10 = close." -f $noteT.Length, $aT.Length, $OdKey, $Lanes)
 [OdOverlay]::Start($noteT, $noteL, $aT, $aLo, $aHi, $aPT, $aPL, $aNT, $aNL, $aE, $laneVk, $odVk, $OdKey, $X, $Y, $PSScriptRoot)

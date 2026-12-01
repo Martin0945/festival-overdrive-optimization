@@ -1,110 +1,74 @@
-# festival_od – optimalizace Overdrive
+# festival_od – technical notes
 
-Najde, kde přesně aktivovat Overdrive (double points), aby výsledné skóre bylo nejvyšší.
-Bez externích knihoven, Python 3.8+.
+Optimizer of Overdrive activations plus chart extraction from a screen recording. The optimizer has no external
+dependencies (Python 3.8+); video extraction needs OpenCV and NumPy. Run everything from the repository root.
 
-## Použití
+## Optimizer
 ```
-python -m festival_od song.mid --list-tracks
-python -m festival_od song.mid --track "PART GUITAR" --difficulty expert
-python -m festival_od song.chart                 # Clone Hero / YARG formát
-python -m festival_od song.mid --rules moje_pravidla.json
+python3 -m festival_od song.mid --list-tracks
+python3 -m festival_od song.mid --track "PART GUITAR" --difficulty expert
+python3 -m festival_od song.chart                      # Clone Hero / YARG format
+python3 -m festival_od song.mid --rules my_rules.json
+python3 -m festival_od song.mid --track "PART GUITAR" --overlay overlay_song.json   # data for overlay.ps1
 ```
-(spouštěj z nadřazené složky balíčku `festival_od/`)
+Output: base score, score with greedy activation (as soon as possible), optimal score and the list of activations
+(measure, beat in measure, time from the first note, bar fill, gain).
 
-Výstup: základní skóre, skóre při "hladové" aktivaci (hned jak to jde), skóre při optimální
-aktivaci a seznam aktivací (takt, doba v taktu, čas v písničce, délka okna, zisk).
+**Model:** dynamic programming over "the first phrase not used yet". Activation start candidates: just before a note,
+window end just at a note, and the earliest possible moment. The base score assumes a perfect run, so the streak
+multiplier of every note is known in advance.
 
-## Co je ověřené a co ne
-Z veřejných zdrojů: max. násobič 4× (Lead, bicí) a 6× (bass, vokály); Overdrive násobič
-zdvojnásobí; fráze dokončené během aktivace ji prodlužují; chyba násobič vynuluje.
+**MIDI input:** notes 96–100 (expert; 84/72/60 for lower difficulties), Overdrive phrase = note 116. MIDI notes
+shorter than 1/8 beat are taps. Track names in Festival MIDI may differ, hence `--track`.
 
-**Změřeno hráčem (Tap Vocals):**
-- jedna dokončená fráze = 25 % baru; aktivace je možná už po jedné frázi,
-- fráze dokončená během aktivace ji prodlouží o dalších 25 % baru,
-- plný bar trvá ~32 beatů (Overdrive se měří v beatech, ne v sekundách; ověřeno na 4 písničkách),
-- násobič roste každých 10 not, nezávisí na obtížnosti ani tempu,
-- držená nota se do streaku počítá jako jedna nota bez ohledu na délku (body za držení se ale přičítají do skóre).
+**Limits:** solo score only (no band Overdrive stacking); no "squeeze" (shifting the activation by milliseconds);
+`config.json` is set for vocals/bass (max 6×) – use `max_multiplier` 4 for lead and drums.
 
-**Z dodaného popisu skórování (neověřeno, proti tvému měření by se musely přepsat):** základ 30 bodů
-za notu, 12 bodů za beat držení, držení kratší než 1 beat nepřidá nic. Poměr 30 : 12 rozhoduje, jak moc
-program upřednostní sustainy.
+## Chart extraction from a screen recording (`festival_od.video`)
+**Principle:** the program watches a thin horizontal strip of every lane above the hit line (so that hit effects and
+the coloured hold beams do not interfere). When a note passes, the lane colour changes; the start of the change gives
+the note time and its length gives the hold length. In the time domain this is exact regardless of the highway
+perspective. Glowing (Overdrive phrase) notes are recognised because they are white (ratio of the smallest to the
+largest colour channel).
 
-**Z veřejných zdrojů:** max. násobič 6× (bass, vokály) a 4× (Lead, bicí); Overdrive zdvojnásobí násobič.
+**Recording:** fixed resolution, 60 fps, enough bitrate, no overlays, no window resizing while recording, and no
+Overdrive activation. At 30 fps a note head is visible for only 1–2 frames and notes get lost.
 
-**Neověřeno:** že Overdrive násobí přesně ×2 (zdroje to uvádějí, neměřeno), a jestli desátá nota
-už dostane vyšší násobič, nebo až jedenáctá (model: až jedenáctá). Výsledky jsou tak přesné, jak
-přesná jsou tato čísla.
-
-## Model a omezení
-- Předpokládá bezchybné hraní (násobič každé noty je předem známý).
-- Sólo skóre; efekt spolupráce kapely (stack Overdrive) se nepočítá.
-- Squeeze (posun aktivace o pár ms) zatím není; okna se počítají v beatech, ne v ms.
-- Vstup MIDI: noty 96–100 (expert; 84/72/60 pro nižší obtížnosti), fráze Overdrive = nota 116.
-  Názvy stop ve Festival MIDI nemusí odpovídat, proto `--track`.
-- `config.json` je nastavený pro vokály/bass (6×). Pro Lead a bicí dej `max_multiplier` 4.
-
-## Testy
+**Steps:**
 ```
-python -m unittest festival_od.tests.test_all
+# 1) save a frame with a coordinate grid to find the scan row and lane x ranges
+python3 -m festival_od.video frame recording.mp4 --time 40 --out frame_grid.png
+# 2) edit festival_od/video/video_config.json (scan_y, lanes = narrow strips at the lane centres) and check them
+python3 -m festival_od.video frame recording.mp4 --time 40 --config festival_od/video/video_config.json --out check.png
+# 3) extract the chart (tempo in quarter-note BPM or auto; time signature only affects measure numbers)
+python3 -m festival_od.video extract recording.mp4 --config festival_od/video/video_config.json --bpm auto --timesig 4/4 --out song.mid --dump-events events.csv
+# 4) optimize
+python3 -m festival_od song.mid --track "PART GUITAR"
 ```
-Včetně porovnání DP s brute-force na náhodných chartech.
+`--bpm auto` fits a beat grid to the beat lines visible in the recording (it works even if only some lines are
+visible). Check the printed "Beat grid" line. For tempo changes use `--tempo-map map.json`
+(`[[video_time_s, bpm], ...]`). `--song-start` sets the video time of beat 0 (default: the first note). For
+debugging: `--dump-signals signals.csv`, `--plot plot.png`.
 
-## Extrakce chartu z nahrávky obrazovky (`festival_od.video`)
+**Detection details:** pulse edges are interpolated between frames. A hold ends when the signal drops below
+`fall_fraction` × its peak (the afterglow is ignored). Pulses in the same lane starting less than `merge_onset_s`
+apart are one note split in two (bright rim + darker body, or head + hold). The signal mixes the mean and the
+maximum colour change over R, G, B (`signal_mix`), so that dark saturated notes are not missed. Onsets closer than
+`chord_tol_s` in different lanes form a chord; every note of a chord scores and counts for the streak.
 
-Potřebuješ `pip install opencv-python numpy`.
+**Phrases:** a phrase starts with the first glowing note and ends at the first non-glowing note; fewer than
+`min_phrase_notes` glowing notes in a row are ignored as false detections.
 
-**Princip:** program sleduje úzký vodorovný pruh dráhy nad hit linií (aby ho nerušily efekty zásahu).
-Když tam nota projede, změní se barva dráhy; z okamžiku změny se spočítá čas noty a podle délky
-změny i délka držení. Ve vteřinách je to přesné bez ohledu na perspektivu dráhy. Svítící (Overdrive)
-noty se poznají podle toho, že jsou bílé (poměr nejmenšího a největšího barevného kanálu).
-
-**Nahrávání:** pevné rozlišení, co nejvyšší fps (60), bez překryvů a bez změny velikosti okna během
-nahrávání. Délka přeletu not ani rychlost dráhy nevadí.
-
-**Postup:**
+### Score calibration
+Pause the recording of a clean run (no Overdrive) at 6+ places between notes and write the video time and the
+in-game score into `samples.csv` (`video_time_s,score`). Then:
 ```
-# 1) uložit snímek s mřížkou souřadnic, abys našel pruh dráhy a x-rozsahy drah
-python -m festival_od.video frame nahravka.mp4 --time 40 --out frame_grid.png
-
-# 2) upravit festival_od/video/video_config.json (scan_y, lanes = úzké pruhy uprostřed drah)
-#    a překontrolovat, kam míří (červené obdélníky):
-python -m festival_od.video frame nahravka.mp4 --time 40 --config video_config.json --out check.png
-
-# 3) vytáhnout chart (tempo písničky v BPM jako čtvrťové doby; takt např. 3/4)
-python -m festival_od.video extract nahravka.mp4 --config video_config.json --bpm 120 --timesig 4/4 --out song.mid
-
-# 4) optimalizace
-python -m festival_od song.mid --track "PART GUITAR"
+python3 -m festival_od.video calibrate events.csv samples.csv --bpm 158.04
 ```
-`--bpm auto` zkusí tempo odhadnout z čar dob, které jsou v nahrávce vidět (ne vždy jsou vidět všechny; program
-hledá mřížku, která sedí na co nejvíc z nich). Vždy zkontroluj výpis "Beat grid" proti známému tempu.
-Při změnách tempa v písničce dej `--tempo-map mapa.json` (`[[cas_ve_videu_s, bpm], ...]`).
-`--song-start` je čas ve videu, kde je beat 0 (jinak se bere první nota; ovlivní jen čísla taktů ve výpisu,
-ne výsledek optimalizace). Pro ladění: `--dump-signals signaly.csv`.
+Copy the result (points per note and per beat of hold) into `config.json` (`note_points`, `sustain_points_per_beat`).
 
-**Známé limity:** nota začínající přesně na konci držení v téže dráze splyne s držením; akordy se
-sloučí do jedné noty; hranice dvou frází, které na sebe navazují bez běžné noty mezi nimi, program
-nepozná (rozdělení řídí `phrase_gap_beats`). Tempo se zadává ručně.
-
-### Nahrávání: 60 fps
-Při 30 fps je hlava noty na pruhu vidět 1–2 snímky, takže se noty ztrácejí a časy jsou méně přesné.
-Program při <50 fps varuje. Nahrávej 60 fps s dostatečným bitrate (komprese dělá šum v pruhu).
-
-### Kontrola a ladění skóre
+## Tests
 ```
-python3 -m festival_od.video extract fullsong.mp4 --config festival_od/video/video_config.json --bpm auto --timesig 3/4 --out song.mid --dump-events events.csv
+python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all
 ```
-Výpis obsahuje seznam frází (čas ve videu a počet svítících not) – porovnej se hrou.
-
-Hodnoty bodů za notu a za držení v `config.json` jsou z neověřeného dokumentu. Změř je z nahrávky: pauzni video
-na 6+ místech (v mezeře mezi notami, různě v písničce) a zapiš si čas videa a skóre ze hry do `samples.csv`:
-```
-60.0,11722
-90.0,23480
-...
-```
-```
-python3 -m festival_od.video calibrate events.csv samples.csv --bpm 158
-```
-Výsledek (body za notu a za beat držení) přepiš do `config.json` (`note_points`, `sustain_points_per_beat`).
+Includes a comparison of the DP against brute force on random charts and synthetic videos.
