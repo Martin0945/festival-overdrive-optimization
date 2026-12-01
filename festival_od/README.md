@@ -3,6 +3,11 @@
 Optimizer of Overdrive activations plus chart extraction from a screen recording. The optimizer has no external
 dependencies (Python 3.8+); video extraction needs OpenCV and NumPy. Run everything from the repository root.
 
+## One command
+`python3 -m festival_od VIDEO.mp4 [--timesig 3/4] [--bpm auto|120] [--tempo-map map.json] [--name NAME] [--debug]`
+extracts the chart, optimizes and writes `songs/NAME/` (`chart.mid`, `overlay.json`, `plan.txt`; with `--debug`
+also `events.csv` and `phrases.png`). Start the overlay with `sh overlay.sh NAME` (WSL) or `.\overlay.cmd NAME`.
+
 ## Optimizer
 ```
 python3 -m festival_od song.mid --list-tracks

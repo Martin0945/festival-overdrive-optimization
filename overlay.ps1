@@ -1,9 +1,12 @@
 ﻿<#
 Overdrive overlay for Fortnite Festival (nothing to install, Windows PowerShell 5.1).
 
-Start (from PowerShell in the project folder):
-    powershell -ExecutionPolicy Bypass -File overlay.ps1 -Json overlay_SONG.json
-Options:   -Json overlay.json  -OdKey Space  -Lanes "D,F,J,K,L"  -X/-Y window position (-1 = default)
+Usually started via the launchers in the project folder (they add -Compact):
+    sh overlay.sh [SONG] [options]          (WSL)
+    overlay.cmd [SONG] [options]            (Windows, or double-click = newest song)
+Directly:  powershell -ExecutionPolicy Bypass -File overlay.ps1 [-Song NAME | -Json path\overlay.json] [options]
+SONG is a folder in songs/ created by `python3 -m festival_od VIDEO`; without it the newest song is used.
+Options:   -OdKey Space  -Lanes "D,F,J,K,L"  -X/-Y window position (-1 = default)
            -Compact     small window next to the highway at the hit line: big 3 - 2 - 1 - NOW in the note colour
            -NoSound     no audio count-in (otherwise a warning tone, clicks before the activation and a high tone on the note)
            -AudioLeadMs play sounds this much earlier (Windows audio latency, default 60; raise it if the tone is late)
@@ -17,10 +20,12 @@ Keys (work while the game has focus):
     F10 = close the overlay
 Sync: the first press of D/F/J/K/L after F8 is the first note of the song. Later presses keep fine-tuning the clock
 (median offset from the notes). The game must run in Windowed Fullscreen (not exclusive fullscreen).
-After the song the overlay shows a summary and saves overlay_log_*.csv (key press times).
+After the song the overlay shows a summary. With -Log it also saves overlay_log_*.csv (key press times) next to
+the JSON file.
 #>
 param(
-    [string]$Json = (Join-Path $PSScriptRoot "overlay.json"),
+    [string]$Song = "",
+    [string]$Json = "",
     [string]$OdKey = "Space",
     [string]$Lanes = "D,F,J,K,L",
     [int]$X = -1,
@@ -33,7 +38,8 @@ param(
     [int]$CountClicks = 3,
     [double]$WarnS = 4,
     [double]$DemoAt = -1,          # test: start already synced at this song time, screenshot after 2.5 s, close
-    [string]$DemoShot = ""
+    [string]$DemoShot = "",
+    [switch]$Log                   # save overlay_log_*.csv (key press times) next to the JSON file
 )
 
 $cs = @'
@@ -72,7 +78,7 @@ public class OdOverlay : Form
     readonly List<KeyValuePair<double, string>> log = new List<KeyValuePair<double, string>>();  // stopwatch time, key
     bool saved; string savedPath = "";
     volatile bool running = true;
-    public static double DemoAt = -1; public static string DemoShot = "";
+    public static double DemoAt = -1; public static string DemoShot = ""; public static bool SaveLog;
     public static bool Compact, Sound = true; public static double LeadS = 0.06, Volume = 0.6; public static double[] ASpb;
     public static int CountEvery = 2, CountClicks = 3; public static double WarnS = 4;
     readonly List<KeyValuePair<double, int>> cues = new List<KeyValuePair<double, int>>();   // song time, 0 = click / 1 = accent
@@ -167,7 +173,7 @@ public class OdOverlay : Form
             if (vk == ArmVk)
             {
                 if (armed && !double.IsNaN(t0)) Save();
-                armed = true; t0 = double.NaN; corr = 0; raw.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0;
+                armed = true; t0 = double.NaN; corr = 0; raw.Clear(); hist.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0;
                 return;
             }
             if (!armed) return;
@@ -178,14 +184,9 @@ public class OdOverlay : Form
             {
                 if (double.IsNaN(t0)) { if (lane >= 0) t0 = ts; return; }    // first note of the song
                 double song = ts - t0 - corr;
-                int k = Nearest(song);
-                double d = song - nt[k];
-                if (Math.Abs(d) < 0.10)
-                {
-                    raw.Add(ts - t0 - nt[k]);
-                    if (raw.Count > 12) raw.RemoveAt(0);
-                    if (raw.Count >= 3) { var s = new List<double>(raw); s.Sort(); corr = s[s.Count / 2]; }
-                }
+                hist.Add(new KeyValuePair<double, int>(ts - t0, lane));      // lane -1 = OD key (any lane)
+                if (hist.Count > 24) hist.RemoveAt(0);
+                Resync();
                 if (isOd) odPress.Add(song);
             }
         }
@@ -216,6 +217,44 @@ public class OdOverlay : Form
             w.Write((short)(Math.Max(-1, Math.Min(1, vol)) * 30000 * env * Math.Sin(2 * Math.PI * hz * i / rate)));
         }
         ms.Position = 0; var p = new System.Media.SoundPlayer(ms); p.Load(); return p;
+    }
+
+    // Sync: find the clock offset at which the most of the last presses hit a note IN THE SAME LANE (within 60 ms),
+    // then refine it with the median residual. Matching by lane keeps dense passages from locking onto a
+    // neighbouring note (a plain nearest-note fit drifted by 150 ms on a fast song).
+    readonly List<KeyValuePair<double, int>> hist = new List<KeyValuePair<double, int>>();
+    public static int[] NoteMask;   // bit per lane of every note (chords have several)
+
+    bool LaneMatch(double s, int lane, List<double> res)
+    {
+        int i = Array.BinarySearch(nt, s);
+        if (i < 0) i = ~i;
+        double best = 0.06; int bj = -1;
+        for (int j = Math.Max(0, i - 4); j < Math.Min(nt.Length, i + 4); j++)
+        {
+            bool ok = lane < 0 || (NoteMask != null ? ((NoteMask[j] >> lane) & 1) == 1 : nl[j] == lane);
+            if (ok && Math.Abs(s - nt[j]) < best) { best = Math.Abs(s - nt[j]); bj = j; }
+        }
+        if (bj >= 0 && res != null) res.Add(s - nt[bj]);
+        return bj >= 0;
+    }
+
+    void Resync()
+    {
+        if (hist.Count < 3) return;
+        double bestO = corr; int bestN = -1;
+        for (double o = corr - 0.5; o <= corr + 0.5001; o += 0.005)   // around the current clock
+        {
+            int n = 0;
+            foreach (var h in hist) if (LaneMatch(h.Key - o, h.Value, null)) n++;
+            if (n > bestN || (n == bestN && Math.Abs(o - corr) < Math.Abs(bestO - corr))) { bestN = n; bestO = o; }
+        }
+        if (bestN < 3 || bestN * 2 < hist.Count) return;          // not convincing yet (or the player is lost)
+        var res = new List<double>();
+        foreach (var h in hist) LaneMatch(h.Key - bestO, h.Value, res);
+        res.Sort();
+        corr = bestO + res[res.Count / 2];
+        raw.Clear(); raw.AddRange(res);                           // shown as "sync N presses"
     }
 
     int Nearest(double t)
@@ -251,7 +290,7 @@ public class OdOverlay : Form
             for (int i = 0; i < aT.Length; i++) if (aT[i] > now - 0.4) { k = i; break; }
             if (now > nt[nt.Length - 1] + 2.0)    // log is saved only after the LAST NOTE
             {
-                if (Compact) { Save(); Txt(g, "Done", Big, Color.White, 10, 10); Txt(g, "log saved (F8 / F10)", Small, Color.Gray, 14, 60); }
+                if (Compact) { Save(); Txt(g, "Done", Big, Color.White, 10, 10); Txt(g, (SaveLog ? "log saved" : "song finished") + " (F8 / F10)", Small, Color.Gray, 14, 60); }
                 else Summary(g, now);
                 return;
             }
@@ -356,6 +395,7 @@ public class OdOverlay : Form
         {
             if (saved || double.IsNaN(t0) || log.Count == 0) return;
             saved = true;
+            if (!SaveLog) { savedPath = "not saved (start with -Log)"; return; }
             savedPath = Path.Combine(logDir, "overlay_log_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv");
             var sb = new StringBuilder("song_time_s,key\n");
             foreach (var kv in log)
@@ -374,10 +414,29 @@ public class OdOverlay : Form
 
 Add-Type -TypeDefinition $cs -ReferencedAssemblies System.Windows.Forms, System.Drawing
 
+if (-not $Json) {
+    $songsDir = Join-Path $PSScriptRoot "songs"
+    if ($Song) {
+        $Json = Join-Path (Join-Path $songsDir $Song) "overlay.json"
+    } else {
+        $newest = Get-ChildItem -Path $songsDir -Filter overlay.json -Recurse -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($newest) { $Json = $newest.FullName }
+    }
+}
+if (-not $Json -or -not (Test-Path $Json)) {
+    $have = @(Get-ChildItem -Path (Join-Path $PSScriptRoot "songs") -Directory -ErrorAction SilentlyContinue |
+        Where-Object { Test-Path (Join-Path $_.FullName "overlay.json") } | ForEach-Object { $_.Name })
+    Write-Host ("Song not found: '{0}'. Available: {1}" -f $(if ($Song) { $Song } else { $Json }), ($(if ($have) { $have -join ", " } else { "none - run python3 -m festival_od VIDEO first" })))
+    exit 1
+}
+Write-Host ("Song: {0}" -f (Split-Path -Leaf (Split-Path -Parent (Resolve-Path $Json))))
 $d = Get-Content -Raw -Encoding UTF8 $Json | ConvertFrom-Json
 function First-Lane($l) { if ($l -and @($l).Count -gt 0) { [int]@($l)[0] } else { 0 } }
 $noteT = [double[]]@($d.notes | ForEach-Object { [double]$_[0] })
 $noteL = [int[]]@($d.notes | ForEach-Object { First-Lane $_[1] })
+function Lane-Mask($l) { $m = 0; foreach ($x in @($l)) { if ($null -ne $x) { $m = $m -bor (1 -shl [int]$x) } }; if ($m -eq 0) { 1 } else { $m } }
+$noteMask = [int[]]@($d.notes | ForEach-Object { Lane-Mask $_[1] })
 $A = @($d.activations)
 $aT = [double[]]@($A | ForEach-Object { [double]$_.target })
 $aLo = [double[]]@($A | ForEach-Object { [double]$_.lo })
@@ -390,10 +449,10 @@ $aE = [double[]]@($A | ForEach-Object { [double]$_.end })
 $laneVk = [int[]]@($Lanes.Split(",") | ForEach-Object { [int][System.Windows.Forms.Keys]$_.Trim() })
 $odVk = [int][System.Windows.Forms.Keys]$OdKey
 
-[OdOverlay]::DemoAt = $DemoAt; [OdOverlay]::DemoShot = $DemoShot
+[OdOverlay]::DemoAt = $DemoAt; [OdOverlay]::DemoShot = $DemoShot; [OdOverlay]::SaveLog = [bool]$Log; [OdOverlay]::NoteMask = $noteMask
 [OdOverlay]::Compact = [bool]$Compact; [OdOverlay]::Sound = -not $NoSound
 [OdOverlay]::LeadS = $AudioLeadMs / 1000.0; [OdOverlay]::Volume = $Volume
 [OdOverlay]::CountEvery = $CountEvery; [OdOverlay]::CountClicks = $CountClicks; [OdOverlay]::WarnS = $WarnS
 [OdOverlay]::ASpb = [double[]]@($A | ForEach-Object { if ($_.spb) { [double]$_.spb } else { 0.0 } })
 Write-Host ("Notes: {0}, activations: {1}, OD key: {2}, lanes: {3}. F8 = get ready, F10 = close." -f $noteT.Length, $aT.Length, $OdKey, $Lanes)
-[OdOverlay]::Start($noteT, $noteL, $aT, $aLo, $aHi, $aPT, $aPL, $aNT, $aNL, $aE, $laneVk, $odVk, $OdKey, $X, $Y, $PSScriptRoot)
+[OdOverlay]::Start($noteT, $noteL, $aT, $aLo, $aHi, $aPT, $aPL, $aNT, $aNL, $aE, $laneVk, $odVk, $OdKey, $X, $Y, (Split-Path -Parent (Resolve-Path $Json)))

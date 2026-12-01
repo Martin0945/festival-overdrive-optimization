@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import sys
 
 from .model import Rules
@@ -7,14 +8,42 @@ from .parsers import load_chart, list_midi_tracks
 from .optimizer import Optimizer
 
 
+VIDEO_EXT = (".mp4", ".mkv", ".mov", ".avi", ".webm")
+PKG_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO_DIR = os.path.dirname(PKG_DIR)
+
+
 def fmt_time(sec):
     cs = round(sec * 100)
     return f"{cs // 6000}:{(cs % 6000) / 100:05.2f}"
 
 
+def report(chart, res):
+    """Optimizer result as text lines."""
+    n_single = sum(max(1, len(n.lanes)) for n in chart.notes)
+    chords = sum(len(n.lanes) > 1 for n in chart.notes)
+    out = [f"Notes: {n_single} ({len(chart.notes)} onsets, {chords} chords)   "
+           f"Overdrive phrases: {len(chart.phrase_completions())}",
+           f"Base score (no Overdrive): {res.base_score:,.0f}",
+           f"Greedy activation:         {res.greedy_score:,.0f}",
+           f"Optimal activation:        {res.optimal_score:,.0f}  (+{res.optimal_score - res.base_score:,.0f}, "
+           f"+{res.optimal_score - res.greedy_score:,.0f} vs greedy)", ""]
+    for i, x in enumerate(res.activations, 1):
+        m, b = chart.measure_at(x.start)
+        m2, b2 = chart.measure_at(x.end)
+        s, e = chart.seconds_at(x.start), chart.seconds_at(x.end)
+        out.append(f"{i}. Activate at measure {m}, beat {b:.2f} ({fmt_time(s)})  -> ends at measure {m2}, "
+                   f"beat {b2:.2f} ({fmt_time(e)})  bar {x.bar*100:.0f}%  gain +{x.gain:,.0f}")
+    if not res.activations:
+        out.append("No activation is worthwhile / possible in this chart.")
+    return out
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="festival_od", description="Optimal Overdrive timing finder")
-    ap.add_argument("chart", help=".mid or .chart file")
+    ap = argparse.ArgumentParser(
+        prog="festival_od", description="Optimal Overdrive timing finder. Give a screen recording (.mp4 ...) to run "
+        "everything at once (chart extraction, optimization, overlay files), or a .mid/.chart to optimize only.")
+    ap.add_argument("chart", help="screen recording (.mp4/.mkv/.mov), or a .mid / .chart file")
     ap.add_argument("--track", help="MIDI track name (see --list-tracks)")
     ap.add_argument("--difficulty", default="expert", choices=["easy", "medium", "hard", "expert"])
     ap.add_argument("--rules", default=os.path.join(os.path.dirname(__file__), "config.json"))
@@ -22,7 +51,21 @@ def main(argv=None):
     ap.add_argument("--overlay", metavar="JSON", help="also write notes + activation windows for overlay.ps1")
     ap.add_argument("--horizon", type=float, default=None,
                     help="limit how far ahead (beats) activation start candidates are searched")
+    v = ap.add_argument_group("screen recording input")
+    v.add_argument("--name", help="song folder name (default: the video file name)")
+    v.add_argument("--out-dir", default=os.path.join(REPO_DIR, "songs"), help="where song folders are created")
+    v.add_argument("--bpm", default="auto", help="constant tempo, or 'auto' = from the beat lines (default)")
+    v.add_argument("--tempo-map", help='JSON file: [[time_s_in_video, bpm], ...]')
+    v.add_argument("--timesig", default="4/4", help="time signature, only affects measure numbers (default 4/4)")
+    v.add_argument("--config", default=os.path.join(PKG_DIR, "video", "video_config.json"),
+                   help="video_config.json (scan line, lanes, thresholds)")
+    v.add_argument("--debug", action="store_true",
+                   help="also write debug files (events.csv, phrases.png) and let the overlay save its key log")
     a = ap.parse_args(argv)
+    if a.chart.lower().endswith(VIDEO_EXT):
+        if a.overlay or a.list_tracks or a.track:
+            print("Note: --overlay / --list-tracks / --track apply to .mid/.chart input only; ignored for a video.")
+        return run_song(a)
 
     if a.list_tracks:
         print("\n".join(list_midi_tracks(a.chart)))
@@ -33,27 +76,54 @@ def main(argv=None):
         print("No notes found. Check --track / --difficulty.", file=sys.stderr)
         return 1
     res = Optimizer(chart, rules, a.horizon).solve()
-
-    n_single = sum(max(1, len(n.lanes)) for n in chart.notes)
-    chords = sum(len(n.lanes) > 1 for n in chart.notes)
-    print(f"Notes: {n_single} ({len(chart.notes)} onsets, {chords} chords)   Overdrive phrases: {len(chart.phrase_completions())}")
-    print(f"Base score (no Overdrive): {res.base_score:,.0f}")
-    print(f"Greedy activation:         {res.greedy_score:,.0f}")
-    print(f"Optimal activation:        {res.optimal_score:,.0f}  "
-          f"(+{res.optimal_score - res.base_score:,.0f}, "
-          f"+{res.optimal_score - res.greedy_score:,.0f} vs greedy)\n")
-    for i, x in enumerate(res.activations, 1):
-        m, b = chart.measure_at(x.start)
-        m2, b2 = chart.measure_at(x.end)
-        s, e = chart.seconds_at(x.start), chart.seconds_at(x.end)
-        print(f"{i}. Activate at measure {m}, beat {b:.2f} ({fmt_time(s)})  "
-              f"-> ends at measure {m2}, beat {b2:.2f} ({fmt_time(e)})  "
-              f"bar {x.bar*100:.0f}%  gain +{x.gain:,.0f}")
-    if not res.activations:
-        print("No activation is worthwhile / possible in this chart.")
+    print("\n".join(report(chart, res)))
     if a.overlay:
         write_overlay(a.overlay, chart, rules, res, a.horizon)
         print(f"\nWrote {a.overlay} (for overlay.ps1)")
+    return 0
+
+
+def run_song(a):
+    """Screen recording -> songs/<name>/ with chart.mid, overlay.json and plan.txt (start it with overlay.sh NAME)."""
+    from .video.signals import VideoConfig
+    from .video.extract import extract_chart
+    from .video.midiwriter import write_midi
+    if not os.path.isfile(a.chart):
+        print(f"Video not found: {a.chart}", file=sys.stderr)
+        return 1
+    name = a.name or re.sub(r"[^a-z0-9]+", "_", os.path.splitext(os.path.basename(a.chart))[0].lower()).strip("_") or "song"
+    out = os.path.join(a.out_dir, name)
+    os.makedirs(out, exist_ok=True)
+    cfg = VideoConfig.load(a.config)
+    num, den = (int(x) for x in a.timesig.split("/"))
+    try:
+        chart, events, stats, times, colors = extract_chart(a.chart, cfg, a.bpm, a.tempo_map, (num, den))
+    except ValueError as err:
+        print(err, file=sys.stderr)
+        return 1
+    extracted = chart                                     # keeps phrase_info (video times) for the debug image
+    mid = os.path.join(out, "chart.mid")
+    write_midi(chart, mid, "PART GUITAR", "expert")
+    chart = load_chart(mid, track="PART GUITAR")          # same chart as `python3 -m festival_od chart.mid`
+    rules = Rules.load(a.rules)
+    res = Optimizer(chart, rules, a.horizon).solve()
+    lines = report(chart, res)
+    print("\n" + "\n".join(lines))
+    with open(os.path.join(out, "plan.txt"), "w", encoding="utf-8") as f:
+        f.write(f"{os.path.basename(a.chart)}\n\n" + "\n".join(lines) + "\n")
+    write_overlay(os.path.join(out, "overlay.json"), chart, rules, res, a.horizon)
+    if a.debug:
+        from .video.debug import dump_events, phrase_image
+        dump_events(events, cfg, os.path.join(out, "events.csv"))
+        print("Debug: rendering phrases.png ...")
+        n = phrase_image(a.chart, cfg, extracted, events, os.path.join(out, "phrases.png"))
+        print(f"Debug: wrote events.csv and phrases.png ({n} phrases)")
+    extra = " -Log" if a.debug else ""
+    print(f"\nSaved to {os.path.relpath(out)}/ (chart.mid, overlay.json, plan.txt)")
+    print("Start the overlay:")
+    print(f"  WSL:      sh {os.path.relpath(os.path.join(REPO_DIR, 'overlay.sh'))} {name}{extra}")
+    print(f"  Windows:  .\\overlay.cmd {name}{extra}   (double-click overlay.cmd = the newest song)")
+    print("  Options can be appended, e.g. -NoSound, -CountEvery 3, -OdKey LShiftKey")
     return 0
 
 

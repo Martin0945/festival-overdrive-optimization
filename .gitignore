@@ -3,18 +3,13 @@ data/
 *.mp4
 *.mkv
 *.mov
-# charts transcribed from the game and per-run outputs
+# per-song outputs: charts transcribed from the game, overlay data, logs
+songs/
 *.mid
 *.chart
-events*.csv
+*.csv
 overlay*.json
-overlay_log_*.csv
-samples*.csv
-# debug images
 *.png
 # python
 __pycache__/
 *.pyc
-# old notes
-aktivace_*.md
-festival_od/video/video_config_y760_old.json

@@ -1,8 +1,7 @@
 import argparse
-import json
 import sys
 
-from .signals import VideoConfig, detect_events, build_chart, detect_beat_lines, fit_beat_grid
+from .signals import VideoConfig
 from .midiwriter import write_midi
 
 
@@ -77,62 +76,22 @@ def main(argv=None):
         print(f"Saved {a.out} ({w}x{h}). Grid lines every {a.grid} px, labelled with pixel coordinates.")
         return 0
 
-    from .capture import read_colors
+    from .extract import extract_chart
     cfg = VideoConfig.load(a.config)
-    print("Reading video ...")
-    times, colors, wide = read_colors(a.video, cfg, a.start, a.end)
-    fps = 1.0 / max(1e-9, (times[-1] - times[0]) / (len(times) - 1))
-    print(f"{len(times)} frames, {fps:.1f} fps")
-    if fps < 50:
-        print("WARNING: recorded below 50 fps. A note head is on the scan line for only ~0.06 s (1-2 frames at "
-              "30 fps), so notes get missed or mistimed. Record at 60 fps.")
-    grid0 = fit_beat_grid(detect_beat_lines(times, colors, cfg))
-    events, stats = detect_events(times, colors, cfg, wide, grid0)
-    for st in stats:
-        print("  lane {lane}: {pulses} pulses (+{weak_rejected} weak rejected)  noise {noise_sigma}  "
-              "thresholds {hi}/{lo}  peak {peak}  typical note {ref}".format(**st))
-    lines = detect_beat_lines(times, colors, cfg)
-    grid = fit_beat_grid(lines)
-    if grid:
-        print(f"Beat grid: {grid['lines']} line candidates, {grid['on_grid'] * 100:.0f}% on the grid, "
-              f"period {grid['period']:.4f} s = {grid['bpm']:.2f} BPM (covers {grid['distinct']} different beats)")
-    else:
-        print("Beat grid: too few beat lines found (they may be too faint at this scan row)")
+    try:
+        chart, events, stats, times, colors = extract_chart(a.video, cfg, a.bpm, a.tempo_map, _timesig(a.timesig),
+                                                            a.start, a.end, a.song_start)
+    except ValueError as err:
+        print(err, file=sys.stderr)
+        return 1
     if a.plot:
         from .debug import plot_signals
         plot_signals(times, colors, events, stats, cfg, a.plot,
                      a.plot_start if a.plot_start is not None else float(times[0]), a.plot_len)
         print(f"Plot saved: {a.plot}")
-    if a.dump_events and events:
+    if a.dump_events:
         from .debug import dump_events
         dump_events(events, cfg, a.dump_events)
-    if not events:
-        print("No notes detected. Check the scan line / lane x-ranges with the 'frame' command.",
-              file=sys.stderr)
-        return 1
-    if a.tempo_map:
-        with open(a.tempo_map, encoding="utf-8") as fh:
-            tempo_map = [tuple(x) for x in json.load(fh)]
-    elif str(a.bpm).lower() == "auto":
-        if not grid:
-            print("--bpm auto needs a beat grid, which could not be found. Pass the BPM explicitly.", file=sys.stderr)
-            return 1
-        print(f"Using tempo {grid['bpm']:.2f} BPM from the beat lines")
-        tempo_map = [(0.0, grid["bpm"])]
-    else:
-        tempo_map = [(0.0, float(a.bpm))]
-    chart = build_chart(events, tempo_map, _timesig(a.timesig), cfg, a.song_start)
-    whites = sorted(round(e.white, 2) for e in events)
-    n_od = sum(1 for e in events if e.white >= cfg.od_whiteness)
-    print(f"Notes: {len(chart.notes)}  holds: {sum(1 for n in chart.notes if n.length > 0)}  "
-          f"glowing pulses: {n_od}  phrases: {len(chart.phrases)}")
-    import numpy as np
-    hist, _ = np.histogram([e.white for e in events], bins=10, range=(0, 1))
-    print(f"Whiteness histogram (0.0-1.0 in steps of 0.1; glow threshold {cfg.od_whiteness}): {hist.tolist()}")
-    for i, ph in enumerate(getattr(chart, "phrase_info", []), 1):
-        m1, s1 = divmod(ph["start_s"], 60)
-        m2, s2 = divmod(ph["end_s"], 60)
-        print(f"  phrase {i:2d}: video {int(m1)}:{s1:05.2f} - {int(m2)}:{s2:05.2f}  ({ph['notes']} glowing notes)")
     write_midi(chart, a.out, a.track_name, a.difficulty)
     print(f"Wrote {a.out}. Next: python -m festival_od {a.out} --track \"{a.track_name}\"")
     if a.dump_signals:

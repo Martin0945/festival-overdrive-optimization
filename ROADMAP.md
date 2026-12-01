@@ -1,0 +1,68 @@
+# Roadmap
+
+Every version can be released on its own and verified with one or two runs in the game.
+
+## v0.2.0-beta – cleanup and simpler use *(done, waiting for the commit)*
+- One command `python3 -m festival_od data/VIDEO.mp4` → chart, plan and overlay data in `songs/NAME/`
+- Shared launcher `sh overlay.sh NAME` / `.\overlay.cmd NAME` (no name = the newest song)
+- Debug files only with `--debug`, overlay key logs only with `-Log`
+- Overlay sync matches key presses by lane (fixes a 150 ms drift on dense songs)
+- More sensitive detection in noisy lanes (animated background showing through the outer lanes)
+
+## v0.3.0-beta – video without trimming
+- Detect the highway by the five coloured rings at the hit line
+- Four states: **playing / break in the song / player pause (Esc) / end**. Player pauses are cut out of the
+  timeline, fade-in/out frames are ignored
+- Test a recording without playing: does a phrase lose its glow all at once? If so, catch that moment or measure
+  the glow at the top of the highway, so phrases no longer have to be played perfectly
+- **Verify:** a recording with the lobby at both ends, a song with a break, one Esc pause
+
+## v0.4.0-beta – the song is recognised automatically
+- Read artist, title and instrument from the HUD (Windows built-in OCR)
+- Song folders named by title and instrument (`die_with_a_smile_tap_vocals`)
+- Optional check of the note count against the results screen
+- **Verify:** 3 songs, one song on two instruments
+
+## v0.5.0-beta – arbitrary songs
+- **Tempo map:** tempo changes from the beat-line grid instead of one constant tempo
+- **Robust plans:** among nearly equal plans prefer windows that do not end a few ms from a note
+- Tests for everything since v0.2 (pulse merging, `signal_mix`, MIDI taps, chords, pauses, tempo map)
+- **Verify:** a song with a tempo change and a song in 6/8
+
+## v0.6.0-beta – live capture instead of video
+- The overlay records thin strips of the highway and the HUD while you play (a few MB) and sends them to WSL for
+  analysis after the song
+- **Sync from the screen** instead of key presses: exact, works even when playing badly
+- Same detection as for videos, only another image source
+- **Verify:** the same song from a video and from live capture gives the same chart
+
+## v0.7.0-beta – one program, two modes
+- Start one program and play: an unknown song is **learned**, a known song (OCR or note fingerprint) gets
+  **advice**
+- A broken run (lost phrase, pause) is detected; the program offers to learn again or to merge runs
+- **Verify:** new song, second run, then another known song – no manual steps
+
+## v0.8.0-beta – target note marked on the highway
+- Transparent full-screen window: a ring follows the target note from the top of the highway to the hit line
+- A line marking the end of the Overdrive window
+- Highway perspective and speed measured automatically from the first run
+- **Verify:** the ring stays on the note for the whole song, including dense passages
+
+## v0.9.0-beta – re-planning after a mistake
+- Detect mistakes: multiplier drops to 1x, a phrase loses its glow, a missing key press
+- The optimizer can start from any state (time, bar, multiplier, remaining phrases)
+- The nearest activation is locked, only the rest is re-planned; the overlay shows "plan changed"
+- Live prediction of the final score and an after-song breakdown (where points were lost)
+- **Verify:** break a phrase on purpose and check that the new plan matches the reached score
+
+## v1.0.0 – stable
+- Tested on at least 10 songs (different tempos, 3/4, 6/8, tempo changes, breaks, chords)
+- Score prediction within ±1 % (find the cause of today's ±2 %: record a run with Overdrive and compare the score
+  after every activation)
+- Overlay settings in a file, documentation for new users
+
+## After v1.0 (ideas)
+- Risk-aware plans based on the player's frequent mistakes
+- Lead, drums and bass (other multipliers and point values), band play (Overdrive stacking)
+- Other resolutions and automatic lane detection
+- Squeeze (shifting an activation by milliseconds)

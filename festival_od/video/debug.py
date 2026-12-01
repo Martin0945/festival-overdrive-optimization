@@ -44,3 +44,63 @@ def dump_events(events, cfg: VideoConfig, path: str) -> None:
         f.write("time_s,lane,length_s,whiteness,glow,pulse_s,peak\n")
         for e in events:
             f.write(f"{e.time:.3f},{e.lane},{e.length_s:.3f},{e.white:.2f},{int(e.white >= cfg.od_whiteness)},{e.fall - e.time:.3f},{e.peak:.0f}\n")
+
+
+def phrase_image(video: str, cfg: VideoConfig, chart, events, path: str, margin_s: float = 1.2,
+                 px_per_frame: int = 4) -> int:
+    """'Time image' of every Overdrive phrase: the scan row of each frame stacked over time (time runs UP, like the
+    highway), with a dot per detected note (white = glowing, grey = normal) and red lines at the phrase ends.
+    Count the white notes between the red lines and compare with the game. Returns the number of panels."""
+    import cv2
+    info = getattr(chart, "phrase_info", [])
+    if not info:
+        return 0
+    wins = [(p["start_s"] - margin_s, p["end_s"] + margin_s) for p in info]
+    x0 = max(0, cfg.lanes[0][0] - 60)
+    x1 = cfg.lanes[-1][1] + 60
+    y0 = max(0, cfg.scan_y - cfg.scan_thickness // 2)
+    cap = cv2.VideoCapture(video)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 60.0
+    rows = {}                       # video time (same clock as capture.read_colors) -> scan row
+    while True:
+        ok = cap.grab()
+        if not ok:
+            break
+        t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+        if any(a <= t <= b for a, b in wins):
+            ok, f = cap.retrieve()
+            if ok:
+                rows[t] = f[y0:y0 + cfg.scan_thickness, x0:x1].mean(axis=0).astype(np.uint8)
+    cap.release()
+    panels = []
+    for n, ((a, b), p) in enumerate(zip(wins, info), 1):
+        ks = [k for k in sorted(rows) if a <= k <= b]
+        if not ks:
+            continue
+        img = np.stack([rows[k] for k in ks])[::-1]
+        h = len(ks) * px_per_frame
+        img = cv2.resize(img, (img.shape[1], h), interpolation=cv2.INTER_NEAREST)
+        img = np.hstack([np.zeros((h, 40, 3), np.uint8), img])
+        y_of = lambda t: int(h - (t - ks[0]) * fps * px_per_frame)
+        for e in events:
+            if a <= e.time <= b:
+                cv2.circle(img, (20, y_of(e.time)), 6,
+                           (255, 255, 255) if e.white >= cfg.od_whiteness else (90, 90, 90), -1)
+        for t in (p["start_s"], p["end_s"]):
+            cv2.line(img, (0, y_of(t)), (img.shape[1], y_of(t)), (0, 0, 255), 1)
+        cv2.putText(img, f"{n}: {p['notes']}", (4, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+        panels.append(img)
+    if not panels:
+        return 0
+    hmax = max(p.shape[0] for p in panels)
+    w = panels[0].shape[1]
+    cols = [np.vstack([np.zeros((hmax - p.shape[0], w, 3), np.uint8), p]) for p in panels]
+    sep = np.full((hmax, 6, 3), 80, np.uint8)
+    per_row = 6
+    rows_img = []
+    for k in range(0, len(cols), per_row):
+        chunk = cols[k:k + per_row]
+        chunk += [np.zeros_like(cols[0])] * (per_row - len(chunk))
+        rows_img.append(np.hstack([x for c in chunk for x in (c, sep)]))
+    cv2.imwrite(path, np.vstack([x for r in rows_img for x in (r, np.full((10, r.shape[1], 3), 80, np.uint8))]))
+    return len(panels)

@@ -16,11 +16,12 @@ For a Fortnite Festival song, find exactly where to activate Overdrive (double p
   MIDI notes shorter than 1/8 beat are taps (the video exporter writes taps as 1/16 beat).
 - `optimizer.py` – DP over "the first phrase not used yet"; activation start candidates: just before a note, window end
   just at a note, earliest possible moment. The base score assumes a perfect run.
-- `__main__.py` – CLI: `python3 -m festival_od song.mid --track "PART GUITAR"` (`--list-tracks`, `--difficulty`, `--rules`,
-  `--overlay out.json`).
+- `__main__.py` – CLI. `python3 -m festival_od data/SONG.mp4 [--timesig 3/4] [--debug]` = whole pipeline into
+  `songs/SONG/` (chart.mid, overlay.json, plan.txt; `--debug` adds events.csv and phrases.png) and prints the overlay
+  command. With a `.mid`/`.chart` it only optimizes (`--track`, `--list-tracks`, `--overlay out.json`).
 - `config.json` – game rules (see below).
-- `video/` – extraction: `signals.py` (detection, chart building), `capture.py` (OpenCV), `midiwriter.py`, `debug.py`
-  (signal plot, CSV), `calibrate.py` (fit of points per note/hold), `__main__.py` (CLI), `video_config.json`.
+- `video/` – extraction: `extract.py` (video → Chart, shared by both CLIs), `signals.py` (detection, chart building),
+  `capture.py` (OpenCV), `midiwriter.py`, `debug.py` (signal plot, events CSV, phrase time image), `calibrate.py` (fit of points per note/hold), `__main__.py` (CLI), `video_config.json`.
 - `tests/test_all.py` (7 tests incl. DP vs. brute force) and `tests/test_video.py` (13 tests, synthetic video):
   `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (20 tests, all pass).
 - `overlay.ps1` – Windows overlay (see below).
@@ -61,17 +62,21 @@ For lead/drums set max_multiplier to 4 (their point values are not verified).
 - Windows + WSL, project folder `festival/`. Python 3 (`python3`) with `opencv-python-headless numpy`.
 - Recordings: 1920×1080, **60 fps**, Tap Vocals, Expert, no Overdrive. Lady Gaga & Bruno Mars – Die With A Smile
   (3/4, ≈158.04 BPM from the beat lines, 461 notes, 12 phrases, clean run without Overdrive 128,581, no end bonus);
-  Chezile – Beanie (138.12 BPM, 138 notes incl. 14 chords, 7 phrases).
+  Chezile – Beanie (138.12 BPM, 138 notes incl. 14 chords, 7 phrases); 4 Raws (144 BPM, 546 notes, 7 phrases, note
+  count not confirmed in game yet). On 4 Raws the animated background shows through the outer lanes (noise ~16.5 vs ~1),
+  which raised the threshold and lost green/orange notes – found again via overlay logs (same D/L presses in two runs
+  with no note in the chart). A few dim notes (signal 65–70) may still be missing there.
 - Extraction:
   `python3 -m festival_od.video extract data/SONG.mp4 --config festival_od/video/video_config.json --bpm auto --timesig 3/4 --out SONG.mid --dump-events events_SONG.csv [--plot plot.png --plot-start 35 --plot-len 12]`
   Other commands: `frame` (frame with a pixel grid), `calibrate events.csv data/samples.csv --bpm 158.04`
   (lag 0.2 gives the smallest error; samples = `video_time,score`).
 - `video_config.json`: **scan_y 640** (above the coloured hold beams, which reach up to y≈720 – at y 760 they produced
   false holds and split phrases), five 10 px lane strips centred at x = 751, 858, 965, 1072, 1178, thresholds hi 70 / lo 20,
-  **signal_mix 0.5**, fall_fraction 0.25, **merge_onset_s 0.08**, od_whiteness 0.6, od_whiteness_soft 0.35,
+  **noise_sigmas 4** (thresholds rise to 4 × lane noise; 5 was too strict on 4 Raws), **signal_mix 0.5**, fall_fraction 0.25, **merge_onset_s 0.08**, od_whiteness 0.6, od_whiteness_soft 0.35,
   min_phrase_notes 2, color_half_width 21. Glowing notes are white; coloured notes have a pale rim (especially blue
   notes in lane 3: one frame of white rim + darker body).
-- Per-song files: `SONG.mid`, `events_SONG.csv`, `overlay_SONG.json` (git-ignored, game data). The overlay takes `-Json`.
+- Per-song files live in `songs/SONG/` (git-ignored, game data). `songs/die_with_a_smile/` has only overlay.json,
+  events.csv and logs (its video is gone, so no chart.mid). Videos in `data/` (git-ignored).
 
 ## How detection works
 A thin strip of each lane above the hit line; colour change over time → pulses (sub-frame edge interpolation). A hold
@@ -90,23 +95,23 @@ with no note in the chart). Phrase note counts (8, 9, 4, 3, 9, 8, 7, 6, 4, 8, 6,
 "time image" of the scan row (rows at y 640 stacked over time).
 
 ## Overlay
-`python3 -m festival_od SONG.mid --track "PART GUITAR" --overlay overlay_SONG.json` writes notes and activations
-(times from the first note). `overlay.ps1` (Windows PowerShell 5.1, WinForms + C# via Add-Type, nothing to install):
-always on top, click-through, F8 get ready, F10 close. Sync = first press of D/F/J/K/L after F8, then the median offset
-of presses from notes (the Overdrive key also counts, since it plays a note). Shows "play the <colour> note with SPACE",
+`songs/SONG/overlay.json` holds notes and activations (times from the first note); start it with
+the shared launchers in the repo root: `sh overlay.sh SONG` (WSL) or `.\overlay.cmd SONG` (no name = newest
+song; overlay.ps1 `-Song NAME` / `-Json path`). Nothing is generated per song. `overlay.ps1` (Windows PowerShell 5.1, WinForms + C# via Add-Type, nothing to install):
+always on top, click-through, F8 get ready, F10 close. Sync = first press of D/F/J/K/L after F8, then a search over clock offsets
+(±0.5 s) for the one where most of the last 24 presses hit a note in the SAME lane (60 ms), refined by the median
+residual (the Overdrive key counts as any lane). The older nearest-note fit drifted by 150 ms on dense 4 Raws. Shows "play the <colour> note with SPACE",
 a mini highway or (`-Compact`) a small window right of the highway with 3–2–1–NOW. Audio count-in: low tone 4 s before
 (`-WarnS`), 3 clicks every 2 beats (`-CountClicks`/`-CountEvery`; clicks on every beat were too fast at 158 BPM) and a
-high tone on the note; `-AudioLeadMs`, `-NoSound`. After the song it saves `overlay_log_*.csv` (press times). Test without
+high tone on the note; `-AudioLeadMs`, `-NoSound`. With `-Log` it saves `overlay_log_*.csv` (press times) next to the JSON. Test without
 the game: `-DemoAt 32 -DemoShot x.png`. The game must run in Windowed Fullscreen. The on-screen texts are in English.
 
 ## Next steps (ideas)
 1. Tempo map for songs with tempo changes (the biggest gap for arbitrary songs).
 2. Robust plans: prefer plans whose windows do not end within a few ms of a note.
-3. One command for a new song (extract + optimize + overlay JSON, named after the video).
-4. A command that renders the phrase "time image" for self-checking.
-5. Overlay settings file and `-Song NAME`; automatic lane detection for other resolutions or band mode.
-6. Tests for the newer features (merge, signal_mix, MIDI taps, chords, overlay export).
-7. Later: squeeze, band Overdrive stacking, a 6/8 song, point values for lead/drums.
+3. Overlay settings file; automatic lane detection for other resolutions or band mode.
+4. Tests for the newer features (merge, signal_mix, MIDI taps, chords, overlay export).
+5. Later: squeeze, band Overdrive stacking, a 6/8 song, point values for lead/drums.
 
 ## Environment
 Locally (Claude Code on Windows) the video is available and OpenCV runs via `wsl -e python3`, so detection can be

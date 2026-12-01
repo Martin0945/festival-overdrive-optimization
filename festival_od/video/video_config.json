@@ -26,7 +26,7 @@
   ],
   "hi_threshold": 70.0,
   "lo_threshold": 20.0,
-  "noise_sigmas": 5.0,
+  "noise_sigmas": 4.0,
   "min_pulse_s": 0.03,
   "sustain_min_s": 0.15,
   "chord_tol_s": 0.03,

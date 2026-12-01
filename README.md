@@ -19,20 +19,26 @@ Built as a fun side project using Claude Code.
 
 ## A new song
 1. Record a run of the song (1920×1080, 60 fps, solo, **do not activate Overdrive**). Complete every phrase.
-2. Extract the chart and optimize (run from the repository root):
+2. Run everything with one command (from the repository root):
    ```bash
-   python3 -m festival_od.video extract data/beanie.mp4 --config festival_od/video/video_config.json \
-       --bpm auto --timesig 4/4 --out beanie.mid --dump-events events_beanie.csv
-   python3 -m festival_od beanie.mid --track "PART GUITAR" --overlay overlay_beanie.json
+   python3 -m festival_od data/beanie.mp4
    ```
-   Compare the printed number of notes, chords and phrases with the game.
-3. Start the overlay (from WSL or PowerShell):
+   It extracts the chart, finds the best activations and saves everything into `songs/beanie/`:
+   `chart.mid`, `overlay.json` and `plan.txt` (the plan as text). Compare the printed number of notes, chords and
+   phrases with the game. Options: `--timesig 3/4` (measure numbers only), `--bpm 120` (instead of the automatic
+   tempo), `--name`, `--debug`.
+3. Start the overlay with the shared launcher and the song name (the exact command is printed at the end of step 2):
    ```bash
-   powershell.exe -ExecutionPolicy Bypass -File "$(wslpath -w overlay.ps1)" -Compact -Json "$(wslpath -w overlay_beanie.json)"
+   sh overlay.sh beanie              # from WSL
    ```
-   F8 = get ready (before the song), F10 = close. The overlay syncs to your key presses on D F J K L and saves
-   `overlay_log_*.csv` after the song. Other options: `-NoSound`, `-CountEvery`, `-CountClicks`, `-WarnS`,
-   `-AudioLeadMs`, `-Volume`, `-OdKey`, `-X`/`-Y`.
+   or `.\overlay.cmd beanie` in Windows. Without a name (or by double-clicking `overlay.cmd`) the newest song is used;
+   an unknown name lists the available songs. F8 = get ready (before the song), F10 = close. The overlay syncs to
+   your key presses on D F J K L. Options can be appended: `-NoSound`, `-CountEvery 3`, `-CountClicks`, `-WarnS`,
+   `-AudioLeadMs`, `-Volume`, `-OdKey LShiftKey`, `-X`/`-Y`, `-Log`.
+
+**Debug files** are written only with `--debug`: `events.csv` (every detected note) and `phrases.png` (a "time image"
+of every phrase – count the white notes between the red lines and compare with the game). The overlay saves
+`overlay_log_*.csv` (key press times) into the song folder only when started with `-Log`.
 
 ## Rules and accuracy
 The game rules live in `festival_od/config.json`. `CLAUDE.md` lists which values were measured in game and how.
@@ -45,6 +51,9 @@ Tap Vocals.
 ```bash
 python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all
 ```
+
+## Roadmap
+Planned versions are in [ROADMAP.md](ROADMAP.md).
 
 ## License
 MIT
