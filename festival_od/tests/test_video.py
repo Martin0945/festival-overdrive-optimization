@@ -1,0 +1,247 @@
+import os, tempfile, unittest
+import numpy as np
+
+from festival_od.model import Chart
+from festival_od.parsers import midi_to_chart
+from festival_od.video.signals import VideoConfig, sample_frame, detect_events, build_chart
+from festival_od.video.midiwriter import write_midi
+
+W, H, FPS = 400, 300, 60
+SCAN_Y, V, HEAD = 200, 500.0, 30            # px, px/s, head height px
+LANES = [(50, 70), (190, 210), (330, 350)]  # narrow strips at lane centres
+COLORS = {0: (0, 200, 0), 1: (0, 0, 220), 2: (0, 200, 220)}   # BGR
+WHITE = (255, 255, 255)
+BG = (25, 25, 30)
+
+# ground truth: (lane, time_s, hold_s, glowing)
+TRUTH = [(0, 1.00, 0, False), (1, 1.50, 0, True), (2, 1.75, 0, True), (1, 2.00, 0, True),
+         (0, 3.00, 0.9, False), (2, 3.50, 0, False), (0, 4.00, 0, False),
+         (1, 4.00, 0, False),      # chord with lane 0
+         (2, 5.00, 0, True), (2, 5.50, 0, True)]
+
+
+def render(t, truth=None, lines=()):
+    truth = TRUTH if truth is None else truth
+    img = np.empty((H, W, 3), np.uint8)
+    img[:] = BG
+    for tb in lines:                      # thin bright line across the whole highway
+        yl = int(round(SCAN_Y + V * (t - tb)))
+        if 0 < yl + 3 and yl - 2 < H:
+            img[max(0, yl - 2):yl + 3, 20:380] = (130, 130, 130)
+    for lane, ti, hold, glow in truth:
+        xc = (LANES[lane][0] + LANES[lane][1]) // 2
+        yc = SCAN_Y + V * (t - ti)
+        col = WHITE if glow else COLORS[lane]
+        if hold:
+            y0, y1 = int(round(yc - V * hold)), int(round(yc))
+            img[max(0, y0):max(0, y1), xc - 10:xc + 10] = tuple(int(c * 0.7) for c in col)
+        y0, y1 = int(round(yc - HEAD / 2)), int(round(yc + HEAD / 2))
+        if y1 > 0 and y0 < H:
+            img[max(0, y0):min(H, y1), xc - 40:xc + 40] = col
+    return img
+
+
+TRUTH_HOLDS = [(0, 1.0, 0.8, False), (1, 1.2, 0.6, False), (2, 2.2, 1.0, False), (0, 2.5, 0.0, False),
+               (1, 3.0, 1.2, False), (2, 3.5, 0.7, False), (0, 4.0, 0.9, False), (1, 4.6, 0.0, False),
+               (2, 5.0, 0.8, False)]            # 6 holds, 3 taps: holds outnumber taps
+
+
+def make_signal(duration=7.0, truth=None, lines=()):
+    cfg = VideoConfig(scan_y=SCAN_Y, lanes=LANES)
+    times = np.arange(0, duration, 1.0 / FPS)
+    return cfg, times, np.array([sample_frame(render(t, truth, lines), cfg) for t in times])
+
+
+class VideoExtraction(unittest.TestCase):
+    def check_notes(self, chart, truth):
+        bpm = 120.0
+        t0 = truth[0][1]
+        notes = {}
+        for lane, ti, hold, glow in truth:
+            notes.setdefault(round(ti, 3), []).append((lane, hold, glow))
+        self.assertEqual(len(chart.notes), len(notes))
+        for n, (ti, lst) in zip(chart.notes, sorted(notes.items())):
+            self.assertAlmostEqual(n.beat, (ti - t0) * bpm / 60, delta=0.03)
+            self.assertEqual(set(n.lanes), {l for l, _, _ in lst})
+            hold = max(h for _, h, _ in lst)
+            self.assertAlmostEqual(n.length, hold * bpm / 60, delta=0.1)
+
+    def check(self, chart):
+        self.check_notes(chart, TRUTH)
+        t0 = TRUTH[0][1]
+        # glowing: notes at 1.5,1.75,2.0 -> one phrase; 5.0,5.5 -> another
+        self.assertEqual(len(chart.phrases), 2)
+        self.assertAlmostEqual(chart.phrases[0][0], (1.5 - t0) * 2, delta=0.03)
+        self.assertEqual(len(chart.phrase_completions()), 2)
+        self.assertAlmostEqual(chart.phrase_completions()[0], (2.0 - t0) * 2, delta=0.03)
+
+    def test_in_memory(self):
+        cfg, times, colors = make_signal()
+        events, _ = detect_events(times, colors, cfg)
+        self.check(build_chart(events, [(0.0, 120.0)], (4, 4), cfg))
+
+    def test_beat_lines_are_not_notes_and_give_tempo(self):
+        from festival_od.video.signals import detect_beat_lines, describe_beat_lines
+        lines = [k * 0.5 for k in range(1, 14)]               # a line every beat at 120 BPM
+        cfg, times, colors = make_signal(lines=lines)
+        events, _ = detect_events(times, colors, cfg)
+        self.check(build_chart(events, [(0.0, 120.0)], (4, 4), cfg))   # same notes as without lines
+        found = detect_beat_lines(times, colors, cfg)
+        gap, bpm, regular = describe_beat_lines(found)
+        self.assertAlmostEqual(bpm, 120.0, delta=1.5)
+        self.assertGreater(regular, 0.9)
+
+    def test_holds_outnumber_taps(self):
+        cfg, times, colors = make_signal(truth=TRUTH_HOLDS)
+        events, _ = detect_events(times, colors, cfg)
+        self.check_notes(build_chart(events, [(0.0, 120.0)], (4, 4), cfg), TRUTH_HOLDS)
+
+    def test_afterglow_is_not_part_of_the_hold(self):
+        from festival_od.video.signals import detect_pulses
+        t = np.arange(0, 3, 1 / 60)
+        s = np.zeros_like(t)
+        s[(t >= 1.0) & (t < 1.5)] = 100.0                       # plateau
+        post = t >= 1.5
+        s[post] = 40.0 * np.exp(-(t[post] - 1.5) / 0.2)          # slow afterglow above `lo` for ~0.14 s
+        (rise, fall, _, _, _), = detect_pulses(t, s, 50.0, 20.0, 0.03, 0.5)
+        self.assertAlmostEqual(rise, 1.0, delta=0.02)
+        self.assertAlmostEqual(fall, 1.5, delta=0.03)
+
+    def test_fit_beat_grid_with_missing_and_spurious_lines(self):
+        from festival_od.video.signals import fit_beat_grid
+        rnd = np.random.default_rng(3)
+        period = 60.0 / 156.0
+        true = [2.1 + k * period for k in range(100)]
+        seen = [x + rnd.normal(0, 0.003) for x in true if rnd.random() < 0.4]      # only 40% visible
+        spurious = list(rnd.uniform(2, 40, 25))                                      # junk detections
+        g = fit_beat_grid(sorted(seen + spurious))
+        self.assertAlmostEqual(g["bpm"], 156.0, delta=0.6)
+
+    def test_close_note_after_hold_is_not_swallowed(self):
+        from festival_od.video.signals import detect_pulses
+        t = np.arange(0, 3, 1 / 60)
+        s = np.zeros_like(t)
+        s[(t >= 1.0) & (t < 1.5)] = 100.0
+        post = t >= 1.5
+        s[post] = 40.0 * np.exp(-(t[post] - 1.5) / 0.2)       # afterglow still > lo=20 at 1.62 s
+        s[(t >= 1.62) & (t < 1.68)] = 100.0                    # next note right behind it
+        ps = detect_pulses(t, s, 50.0, 20.0, 0.03, 0.4)
+        self.assertEqual(len(ps), 2)
+        self.assertAlmostEqual(ps[1][0], 1.62, delta=0.02)
+
+    def test_one_phrase_with_long_holds_and_pale_note(self):
+        from festival_od.video.signals import Event
+        bpm = 156.0
+        ev = [Event(1.0, 4.0, 1, 0.9, 3.0),             # glowing hold 3 s long
+              Event(5.0, 5.1, 2, 0.9, 0.0),             # next glowing note 1 s after the hold ENDS
+              Event(5.8, 5.9, 3, 0.45, 0.0),            # pale (between two glowing notes) -> glowing
+              Event(6.6, 6.7, 1, 0.9, 0.0),
+              Event(8.0, 8.1, 0, 0.0, 0.0),             # normal note ends the phrase
+              Event(10.0, 10.1, 2, 0.9, 0.0),           # a second, separate phrase
+              Event(10.5, 10.6, 3, 0.9, 0.0)]
+        chart = build_chart(ev, [(0.0, bpm)], (4, 4), VideoConfig())
+        self.assertEqual(len(chart.phrases), 2)
+        self.assertEqual([p["notes"] for p in chart.phrase_info], [4, 2])
+
+    def test_score_calibration_recovers_values(self):
+        from festival_od.video.calibrate import fit_score_model
+        rnd = np.random.default_rng(5)
+        times = np.cumsum(rnd.uniform(0.3, 0.9, 200))
+        lens = np.where(rnd.random(200) < 0.5, rnd.uniform(0.4, 1.5, 200), 0.0)
+        notes = list(zip(times.tolist(), lens.tolist()))
+        a_true, b_true, bpm, lag = 31.0, 9.0, 156.0, 0.2
+        samples = []
+        for T in (20, 45, 70, 95, 120, 140):
+            A = B = 0.0
+            for i, (t, l) in enumerate(notes):
+                if t + lag > T:
+                    break
+                m = min(6, 1 + i // 10)
+                A += m
+                B += m * min(l, max(0.0, T - lag - t)) * bpm / 60
+            samples.append((float(T), a_true * A + b_true * B))
+        r = fit_score_model(notes, samples, bpm, lag)
+        self.assertAlmostEqual(r["note_value"], a_true, delta=0.3)
+        self.assertAlmostEqual(r["beat_value"], b_true, delta=0.3)
+
+    def _arrays(self, notes, weak, n=900, fps=60):
+        """3 lanes of raw colours: notes = [(lane, frame, colour)], weak = same but dim blips."""
+        colors = np.empty((n, 3, 3))
+        colors[:] = (25, 25, 30)
+        for lane, k, col in notes + weak:
+            colors[k:k + 3, lane] = col[::-1]
+        return np.arange(n) / fps, colors
+
+    def test_weak_pulses_are_rejected_and_do_not_split_a_phrase(self):
+        glow = (255, 255, 255)
+        notes = [(0, f, (0, 200, 0)) for f in (100, 140, 180, 220, 560, 600, 640, 680)]      # colour notes
+        notes += [(2, f, (0, 200, 220)) for f in (120, 160, 200, 240, 580, 620, 660)]
+        notes += [(1, 100 + 30 * i, glow if 6 <= i <= 12 else (0, 0, 220)) for i in range(18)]
+        weak = [(1, 100 + 30 * 9 + 15, (62, 62, 62))]        # a dim blip right between two glowing notes
+        times, colors = self._arrays(notes, weak)
+        cfg = VideoConfig(scan_y=SCAN_Y, lanes=LANES, hi_threshold=30.0, lo_threshold=12.0, min_peak_fraction=0.5)
+        events, stats = detect_events(times, colors, cfg)
+        self.assertEqual(sum(s["weak_rejected"] for s in stats), 1)
+        chart = build_chart(events, [(0.0, 120.0)], (4, 4), cfg)
+        self.assertEqual(len(chart.phrases), 1)                  # the blip did not split the glowing run
+        self.assertEqual(chart.phrase_info[0]["notes"], 7)
+
+    def test_single_glowing_note_is_not_a_phrase(self):
+        notes = [(0, 100 + 40 * i, (0, 200, 0)) for i in range(10)]
+        notes += [(1, 130 + 2, (255, 255, 255))]
+        times, colors = self._arrays(notes, [])
+        cfg = VideoConfig(scan_y=SCAN_Y, lanes=LANES)
+        events, _ = detect_events(times, colors, cfg)
+        self.assertEqual(len(build_chart(events, [(0.0, 120.0)], (4, 4), cfg).phrases), 0)
+
+    def test_phrase_ends_at_first_colour_note_and_lines_are_ignored(self):
+        glow = (255, 255, 255)
+        notes = [(1, 300 + 30 * i, glow) for i in range(5)] + [(0, 460, (0, 200, 0))]
+        notes += [(2, f, (0, 200, 220)) for f in (100, 140, 180, 220, 540, 580, 620)]
+        times, colors = self._arrays(notes, [])
+        for k in range(0, 900, 24):
+            colors[k:k + 2] = np.clip(colors[k:k + 2] + 70, 0, 255)       # whitish line in every lane
+        cfg = VideoConfig(scan_y=SCAN_Y, lanes=LANES)
+        grid = dict(period=24 / 60, phase=0.0)
+        events, _ = detect_events(times, colors, cfg, grid=grid)
+        chart = build_chart(events, [(0.0, 120.0)], (4, 4), cfg)
+        self.assertEqual(len(chart.phrases), 1)
+        self.assertEqual(chart.phrase_info[0]["notes"], 5)
+
+    def test_midi_roundtrip(self):
+        cfg, times, colors = make_signal()
+        events, _ = detect_events(times, colors, cfg)
+        chart = build_chart(events, [(0.0, 120.0)], (3, 4), cfg)
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "x.mid")
+            write_midi(chart, p)
+            back = midi_to_chart(p)
+        self.assertEqual(len(back.notes), len(chart.notes))
+        for a, b in zip(chart.notes, back.notes):
+            self.assertAlmostEqual(a.beat, b.beat, delta=0.003)
+        self.assertEqual(back.time_sigs[0][1:], (3, 4))
+        self.assertAlmostEqual(back.tempos[0][1], 120.0, delta=0.01)
+        self.assertEqual(len(back.phrase_completions()), 2)
+
+    def test_real_video_file(self):
+        import cv2
+        from festival_od.video.capture import read_colors, save_frame
+        with tempfile.TemporaryDirectory() as d:
+            vp = os.path.join(d, "t.avi")
+            vw = cv2.VideoWriter(vp, cv2.VideoWriter_fourcc(*"MJPG"), FPS, (W, H))
+            if not vw.isOpened():
+                self.skipTest("OpenCV cannot write video here")
+            for t in np.arange(0, 7.0, 1.0 / FPS):
+                vw.write(render(t))
+            vw.release()
+            cfg = VideoConfig(scan_y=SCAN_Y, lanes=LANES)
+            times, colors, wide = read_colors(vp, cfg, progress=False)
+            events, _ = detect_events(times, colors, cfg, wide)
+            self.check(build_chart(events, [(0.0, 120.0)], (4, 4), cfg))
+            png = os.path.join(d, "g.png")
+            self.assertEqual(save_frame(vp, png, 1.5, cfg), (W, H))
+            self.assertTrue(os.path.getsize(png) > 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

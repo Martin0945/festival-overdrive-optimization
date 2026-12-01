@@ -1,0 +1,401 @@
+﻿<#
+Overdrive overlay pro Fortnite Festival (bez instalace, Windows PowerShell 5.1).
+
+Spuštění (z PowerShellu ve složce projektu):
+    powershell -ExecutionPolicy Bypass -File overlay.ps1
+Parametry: -Json overlay.json  -OdKey Space  -Lanes "D,F,J,K,L"  -X/-Y pozice okna (-1 = výchozí)
+           -Compact     malé okno vedle dráhy u hit linie: velké 3 – 2 – 1 – TEĎ v barvě noty
+           -NoSound     bez zvukového odpočtu (jinak 3 kliky na doby před aktivací + vysoký tón na notě)
+           -AudioLeadMs o kolik dřív pustit zvuk (zpoždění zvuku ve Windows, výchozí 60; zní-li tón pozdě, zvyš)
+           -Volume      hlasitost 0–1 (výchozí 0.6)
+           -CountEvery  po kolika dobách klik odpočtu (výchozí 2 ≈ 0,76 s při 158 BPM; 1 = každá doba)
+           -CountClicks počet kliků před tónem (výchozí 3)
+           -WarnS       hluboký varovný tón tolik sekund před aktivací (výchozí 4, 0 = vypnuto)
+
+Ovládání (funguje i když je aktivní hra):
+    F8  = připravit / restart (zmáčkni v lobby nebo během odpočtu před písničkou)
+    F10 = zavřít overlay
+Synchronizace: první úhoz do D/F/J/K/L po F8 = první nota písničky. Další úhozy čas průběžně dolaďují
+(medián odchylek od not). Hra musí běžet v režimu „okno na celou obrazovku“ (ne exkluzivní fullscreen).
+Po písničce se zobrazí vyhodnocení a uloží se log overlay_log_*.csv (pošli ho Claudovi).
+#>
+param(
+    [string]$Json = (Join-Path $PSScriptRoot "overlay.json"),
+    [string]$OdKey = "Space",
+    [string]$Lanes = "D,F,J,K,L",
+    [int]$X = -1,
+    [int]$Y = -1,
+    [switch]$Compact,
+    [switch]$NoSound,
+    [int]$AudioLeadMs = 60,
+    [double]$Volume = 0.6,
+    [int]$CountEvery = 2,
+    [int]$CountClicks = 3,
+    [double]$WarnS = 4,
+    [double]$DemoAt = -1,          # test: start already synced at this song time, screenshot after 2.5 s, close
+    [string]$DemoShot = ""
+)
+
+$cs = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+public class OdOverlay : Form
+{
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+    [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
+    static readonly Color[] LaneCol = { Color.FromArgb(60, 220, 80), Color.FromArgb(235, 50, 60),
+        Color.FromArgb(240, 210, 40), Color.FromArgb(50, 160, 245), Color.FromArgb(250, 140, 30) };
+    static readonly string[] LaneName = { "zelená", "červená", "žlutá", "modrá", "oranžová" };
+    static readonly string[] LaneAcc = { "zelenou", "červenou", "žlutou", "modrou", "oranžovou" };
+    static readonly string[] LaneAfter = { "zelené", "červené", "žluté", "modré", "oranžové" };
+
+    double[] nt; int[] nl;
+    double[] aT, aLo, aHi, aPrevT, aNextT, aEnd; int[] aPrevL, aNextL;
+    int[] laneVk; int odVk; string odName; string logDir;
+    const int ArmVk = 0x77, QuitVk = 0x79;   // F8, F10
+
+    readonly Stopwatch sw = Stopwatch.StartNew();
+    readonly object lk = new object();
+    bool armed; double t0 = double.NaN, corr;
+    readonly List<double> raw = new List<double>();          // press - note (s), for sync
+    readonly List<double> odPress = new List<double>();      // song time of OD presses
+    readonly List<KeyValuePair<double, string>> log = new List<KeyValuePair<double, string>>();  // stopwatch time, key
+    bool saved; string savedPath = "";
+    volatile bool running = true;
+    public static double DemoAt = -1; public static string DemoShot = "";
+    public static bool Compact, Sound = true; public static double LeadS = 0.06, Volume = 0.6; public static double[] ASpb;
+    public static int CountEvery = 2, CountClicks = 3; public static double WarnS = 4;
+    readonly List<KeyValuePair<double, int>> cues = new List<KeyValuePair<double, int>>();   // song time, 0 = click / 1 = accent
+    int cueIdx; System.Media.SoundPlayer clickP, accentP, warnP;
+
+    public static void Start(double[] noteT, int[] noteL, double[] t, double[] lo, double[] hi, double[] prevT, int[] prevL,
+                             double[] nextT, int[] nextL, double[] end, int[] lanes, int od, string odName, int x, int y, string logDir)
+    {
+        timeBeginPeriod(1);
+        SetProcessDPIAware();     // real pixels: sharp text, no scaling by Windows
+        Application.EnableVisualStyles();
+        var f = new OdOverlay();
+        f.nt = noteT; f.nl = noteL; f.aT = t; f.aLo = lo; f.aHi = hi; f.aPrevT = prevT; f.aPrevL = prevL;
+        f.aNextT = nextT; f.aNextL = nextL; f.aEnd = end; f.laneVk = lanes; f.odVk = od; f.odName = odName; f.logDir = logDir;
+        var scr = Screen.PrimaryScreen.Bounds;
+        if (Compact)
+        {   // right of the highway, at the height of the hit line (1920x1080 layout, scaled to the screen)
+            f.Size = new Size(250, 120);
+            f.Location = new Point(x < 0 ? scr.Left + (int)(scr.Width * 0.69) : x, y < 0 ? scr.Top + (int)(scr.Height * 0.66) : y);
+        }
+        else f.Location = new Point(x < 0 ? scr.Left + (scr.Width - f.Width) / 2 : x, scr.Top + (y < 0 ? 40 : y));
+        for (int k = 0; k < nextT.Length; k++)
+        {
+            double sp = (ASpb != null && k < ASpb.Length && ASpb[k] > 0) ? ASpb[k] : 0.38;
+            double step = Math.Max(1, CountEvery) * sp, prevAct = k > 0 ? nextT[k - 1] + 0.5 : double.NegativeInfinity;
+            if (WarnS > 0 && nextT[k] - WarnS > prevAct && WarnS > CountClicks * step + 0.4)
+                f.cues.Add(new KeyValuePair<double, int>(nextT[k] - WarnS, 2));
+            for (int b = CountClicks; b >= 1; b--)
+                if (nextT[k] - b * step > prevAct) f.cues.Add(new KeyValuePair<double, int>(nextT[k] - b * step, 0));
+            f.cues.Add(new KeyValuePair<double, int>(nextT[k], 1));
+        }
+        f.cues.Sort((a, b) => a.Key.CompareTo(b.Key));
+        if (Sound) { f.clickP = Tone(1000, 0.025, 0.55 * Volume); f.accentP = Tone(1760, 0.09, Volume); f.warnP = Tone(440, 0.25, 0.7 * Volume); }
+        var th = new Thread(f.Poll); th.IsBackground = true; th.Priority = ThreadPriority.Highest; th.Start();
+        if (DemoAt >= 0)
+        {
+            f.armed = true; f.t0 = f.sw.Elapsed.TotalSeconds - DemoAt;
+            var shot = new System.Windows.Forms.Timer(); shot.Interval = 2500;
+            shot.Tick += (s, e) => {
+                shot.Stop();
+                using (var bmp = new Bitmap(f.Width, f.Height))
+                {
+                    using (var gg = Graphics.FromImage(bmp)) gg.CopyFromScreen(f.Location, Point.Empty, f.Size);
+                    bmp.Save(DemoShot);
+                }
+                f.Close();
+            };
+            shot.Start();
+        }
+        Application.Run(f);
+        f.running = false;
+    }
+
+    OdOverlay()
+    {
+        FormBorderStyle = FormBorderStyle.None; TopMost = true; ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual; Size = new Size(600, 178);
+        BackColor = Color.FromArgb(18, 18, 26); Opacity = 0.88; DoubleBuffered = true;
+        var ui = new System.Windows.Forms.Timer(); ui.Interval = 15; ui.Tick += (s, e) => Invalidate(); ui.Start();
+        FormClosing += (s, e) => Save();
+    }
+
+    protected override CreateParams CreateParams
+    {   // layered + click-through + tool window (no taskbar/alt-tab) + never takes focus
+        get { var cp = base.CreateParams; cp.ExStyle |= 0x80000 | 0x20 | 0x80 | 0x08000000; return cp; }
+    }
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    // ---------------------------------------------------------------- input
+    void Poll()
+    {
+        var vks = new List<int>(laneVk); vks.Add(odVk); vks.Add(ArmVk); vks.Add(QuitVk);
+        var prev = new bool[vks.Count];
+        while (running)
+        {
+            for (int i = 0; i < vks.Count; i++)
+            {
+                bool down = (GetAsyncKeyState(vks[i]) & 0x8000) != 0;
+                if (down && !prev[i]) OnPress(vks[i], sw.Elapsed.TotalSeconds);
+                prev[i] = down;
+            }
+            if (Sound) PlayCues();
+            Thread.Sleep(1);
+        }
+    }
+
+    void OnPress(int vk, double ts)
+    {
+        if (vk == QuitVk) { BeginInvoke(new Action(Close)); return; }
+        lock (lk)
+        {
+            if (vk == ArmVk)
+            {
+                if (armed && !double.IsNaN(t0)) Save();
+                armed = true; t0 = double.NaN; corr = 0; raw.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0;
+                return;
+            }
+            if (!armed) return;
+            int lane = Array.IndexOf(laneVk, vk);
+            log.Add(new KeyValuePair<double, string>(ts, lane >= 0 ? "lane" + lane : "OD"));
+            bool isOd = vk == odVk;
+            if (lane >= 0 || isOd)          // the OD key also plays the note it activates on -> use it for sync too
+            {
+                if (double.IsNaN(t0)) { if (lane >= 0) t0 = ts; return; }    // first note of the song
+                double song = ts - t0 - corr;
+                int k = Nearest(song);
+                double d = song - nt[k];
+                if (Math.Abs(d) < 0.10)
+                {
+                    raw.Add(ts - t0 - nt[k]);
+                    if (raw.Count > 12) raw.RemoveAt(0);
+                    if (raw.Count >= 3) { var s = new List<double>(raw); s.Sort(); corr = s[s.Count / 2]; }
+                }
+                if (isOd) odPress.Add(song);
+            }
+        }
+    }
+
+    void PlayCues()
+    {
+        double now; int ci;
+        lock (lk) { if (!armed || double.IsNaN(t0)) { cueIdx = 0; return; } now = Now(); ci = cueIdx; }
+        while (ci < cues.Count && cues[ci].Key - LeadS <= now)
+        {
+            if (now - (cues[ci].Key - LeadS) < 0.08) (cues[ci].Value == 1 ? accentP : cues[ci].Value == 2 ? warnP : clickP).Play();
+            ci++;
+        }
+        lock (lk) cueIdx = ci;
+    }
+
+    static System.Media.SoundPlayer Tone(double hz, double dur, double vol)
+    {   // in-memory 16-bit mono WAV with a fast decay (a click / beep)
+        int rate = 44100, n = (int)(rate * dur);
+        var ms = new MemoryStream(); var w = new BinaryWriter(ms);
+        w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + n * 2); w.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+        w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(rate); w.Write(rate * 2); w.Write((short)2); w.Write((short)16);
+        w.Write(Encoding.ASCII.GetBytes("data")); w.Write(n * 2);
+        for (int i = 0; i < n; i++)
+        {
+            double env = Math.Exp(-5.0 * i / n) * Math.Min(1.0, i / 44.0);
+            w.Write((short)(Math.Max(-1, Math.Min(1, vol)) * 30000 * env * Math.Sin(2 * Math.PI * hz * i / rate)));
+        }
+        ms.Position = 0; var p = new System.Media.SoundPlayer(ms); p.Load(); return p;
+    }
+
+    int Nearest(double t)
+    {
+        int i = Array.BinarySearch(nt, t);
+        if (i >= 0) return i;
+        i = ~i;
+        if (i == 0) return 0;
+        if (i >= nt.Length) return nt.Length - 1;
+        return (t - nt[i - 1] < nt[i] - t) ? i - 1 : i;
+    }
+
+    double Now() { return sw.Elapsed.TotalSeconds - t0 - corr; }
+
+    // ---------------------------------------------------------------- drawing
+    static readonly Font Big = new Font("Segoe UI", 20, FontStyle.Bold);
+    static readonly Font Mid = new Font("Segoe UI", 12);
+    static readonly Font Small = new Font("Segoe UI", 9);
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        lock (lk)
+        {
+            if (!armed) { Txt(g, Compact ? "F8 = připravit" : "F8 = připravit (před začátkem písničky)", Mid, Color.White, 14, 14); Txt(g, "F10 = zavřít", Small, Color.Gray, 14, 50); return; }
+            if (double.IsNaN(t0) && Compact) { Txt(g, "Připraveno", Big, Color.White, 10, 10);
+                Txt(g, "první nota: " + LaneName[nl[0]], Mid, Color.Silver, 14, 60); return; }
+            if (double.IsNaN(t0)) { Txt(g, "Připraveno – zahraj první notu", Big, Color.White, 14, 10);
+                Txt(g, "první nota: " + LaneName[nl[0]] + "   (F8 = znovu, F10 = zavřít)", Mid, Color.Silver, 14, 56); return; }
+            double now = Now();
+            int k = -1;
+            for (int i = 0; i < aT.Length; i++) if (aT[i] > now - 0.4) { k = i; break; }
+            if (now > nt[nt.Length - 1] + 2.0)    // log is saved only after the LAST NOTE
+            {
+                if (Compact) { Save(); Txt(g, "Konec", Big, Color.White, 10, 10); Txt(g, "log uložen (F8 / F10)", Small, Color.Gray, 14, 60); }
+                else Summary(g, now);
+                return;
+            }
+            if (k < 0) { Txt(g, "Žádná další aktivace – dohraj písničku", Mid, Color.Silver, 14, 14);
+                         Txt(g, string.Format(CultureInfo.InvariantCulture, "konec za {0:0} s", nt[nt.Length - 1] + 2.0 - now), Small, Color.Gray, 14, 50);
+                         return; }
+            if (Compact) DrawCompact(g, now, k); else DrawLane(g, now, k);
+        }
+    }
+
+    static readonly Font Huge = new Font("Segoe UI", 44, FontStyle.Bold);
+
+    void DrawCompact(Graphics g, double now, int k)
+    {
+        double dt = aNextT[k] - now, sp = (ASpb != null && ASpb[k] > 0) ? ASpb[k] : 0.38;
+        Color c = LaneCol[aNextL[k]];
+        double step = Math.Max(1, CountEvery) * sp;
+        if (dt > CountClicks * step + 0.15 * step)
+        {
+            if (WarnS > 0 && dt <= WarnS)    // get-ready phase, matches the low warning tone
+                using (var b = new SolidBrush(Color.FromArgb(70, 60, 20))) g.FillRectangle(b, 0, 0, Width, Height);
+            Txt(g, string.Format(CultureInfo.InvariantCulture, "OD {0}/{1} za {2:0} s", k + 1, aT.Length, Math.Ceiling(dt)), Mid, Color.Gray, 12, 10);
+            using (var b = new SolidBrush(c)) g.FillRectangle(b, 14, 48, 26, 14);
+            Txt(g, LaneName[aNextL[k]] + " (po " + LaneAfter[aPrevL[k]] + ")", Small, Color.Gray, 46, 46);
+            return;
+        }
+        if (dt > 0.07)
+        {
+            int n = (int)Math.Min(CountClicks, Math.Ceiling(dt / step - 0.15));
+            if (n < 1) n = 1;
+            Txt(g, n.ToString(), Huge, c, 8, 4);
+            Txt(g, "mezerník:", Small, Color.Silver, 96, 20);
+            Txt(g, LaneAcc[aNextL[k]], Mid, c, 96, 40);
+        }
+        else
+        {
+            using (var b = new SolidBrush(Color.FromArgb(40, 160, 60))) g.FillRectangle(b, 0, 0, Width, Height);
+            Txt(g, "TEĎ", Huge, Color.White, 8, 4);
+        }
+    }
+
+    void DrawLane(Graphics g, double now, int k)
+    {
+        double dt = aNextT[k] - now;     // activation = playing this note with the OD key
+        Color head = Math.Abs(dt) < 0.07 ? Color.LimeGreen : dt < 1.0 ? Color.Gold : Color.White;
+        string when = Math.Abs(dt) < 0.07 ? "TEĎ!" : dt < 0 ? "" : string.Format(CultureInfo.InvariantCulture, "za {0:0.0} s", dt);
+        Txt(g, string.Format("Aktivace {0}/{1}  {2}", k + 1, aT.Length, when), Big, head, 12, 4);
+        Txt(g, "zahraj MEZERNÍKEM " + LaneAcc[aNextL[k]] + " notu  (po " + LaneAfter[aPrevL[k]] + ")", Mid, Color.Silver, 14, 44);
+
+        // mini highway: time runs right -> left, the white line is "now"
+        const float L = 16, R = 584, top = 76, bot = 136; const double back = 0.5, ahead = 2.5;
+        Func<double, float> X = t => (float)(L + (t - (now - back)) / (back + ahead) * (R - L));
+        using (var b = new SolidBrush(Color.FromArgb(40, 40, 56))) g.FillRectangle(b, L, top, R - L, bot - top);
+        // OD window of this activation
+        float w0 = Math.Max(L, X(aT[k])), w1 = Math.Min(R, X(aEnd[k]));
+        if (w1 > w0) using (var b = new SolidBrush(Color.FromArgb(70, 120, 200, 255))) g.FillRectangle(b, w0, top, w1 - w0, bot - top);
+        for (int i = 0; i < nt.Length; i++)
+        {
+            if (nt[i] < now - back || nt[i] > now + ahead) continue;
+            float x = X(nt[i]); float yy = top + 6 + nl[i] * 10;
+            using (var b = new SolidBrush(LaneCol[nl[i]])) g.FillRectangle(b, x - 5, yy, 10, 8);
+            if (Math.Abs(nt[i] - aNextT[k]) < 1e-6) using (var p = new Pen(Color.White, 2)) g.DrawRectangle(p, x - 7, yy - 2, 14, 12);
+        }
+        float xt = X(aNextT[k]);
+        if (xt >= L && xt <= R) using (var p = new Pen(head, 4)) g.DrawLine(p, xt, top - 4, xt, bot + 4);
+        using (var p = new Pen(Color.White, 2)) g.DrawLine(p, X(now), top - 8, X(now), bot + 8);
+
+        string last = "";
+        foreach (var o in odPress) if (o > aT[0] - 3) last = Err(o);
+        Txt(g, string.Format(CultureInfo.InvariantCulture, "sync {0} úhozů, korekce {1:+0;-0} ms   {2}", raw.Count, corr * 1000,
+            last == "" ? "" : "poslední OD: " + last), Small, Color.Gray, 14, 154);
+    }
+
+    string Err(double press)
+    {
+        int k = 0; double best = 1e9;
+        for (int i = 0; i < aT.Length; i++) if (Math.Abs(press - aNextT[i]) < best) { best = Math.Abs(press - aNextT[i]); k = i; }
+        double ms = (press - aNextT[k]) * 1000;      // vs. the note the activation is played on
+        bool ok = Math.Abs(ms) <= 100;
+        return string.Format(CultureInfo.InvariantCulture, "#{0} {1:+0;-0} ms {2}", k + 1, ms, ok ? "OK" : ms < 0 ? "brzy" : "pozdě");
+    }
+
+    void Summary(Graphics g, double now)
+    {
+        Save();
+        Txt(g, "Konec – vyhodnocení aktivací", Mid, Color.White, 12, 4);
+        var sb = new StringBuilder();
+        for (int i = 0; i < aT.Length; i++)
+        {
+            double best = double.NaN;
+            foreach (var o in odPress) if (Math.Abs(o - aNextT[i]) < 1.5 && (double.IsNaN(best) || Math.Abs(o - aNextT[i]) < Math.Abs(best - aNextT[i]))) best = o;
+            sb.Append(double.IsNaN(best) ? string.Format("#{0} –   ", i + 1) : Err(best) + "   ");
+            if (i % 4 == 3) sb.Append("\n");
+        }
+        Txt(g, sb.ToString(), Small, Color.Silver, 12, 32);
+        Txt(g, "log: " + savedPath + "   (F8 = další pokus, F10 = zavřít)", Small, Color.Gray, 12, 154);
+    }
+
+    void Save()
+    {
+        lock (lk)
+        {
+            if (saved || double.IsNaN(t0) || log.Count == 0) return;
+            saved = true;
+            savedPath = Path.Combine(logDir, "overlay_log_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv");
+            var sb = new StringBuilder("song_time_s,key\n");
+            foreach (var kv in log)
+                sb.AppendFormat(CultureInfo.InvariantCulture, "{0:0.0000},{1}\n", kv.Key - t0 - corr, kv.Value);
+            sb.AppendFormat(CultureInfo.InvariantCulture, "# corr_ms={0:0.0} sync_presses={1}\n", corr * 1000, raw.Count);
+            File.WriteAllText(savedPath, sb.ToString());
+        }
+    }
+
+    static void Txt(Graphics g, string s, Font f, Color c, float x, float y)
+    {
+        using (var b = new SolidBrush(c)) g.DrawString(s, f, b, x, y);
+    }
+}
+'@
+
+Add-Type -TypeDefinition $cs -ReferencedAssemblies System.Windows.Forms, System.Drawing
+
+$d = Get-Content -Raw -Encoding UTF8 $Json | ConvertFrom-Json
+function First-Lane($l) { if ($l -and @($l).Count -gt 0) { [int]@($l)[0] } else { 0 } }
+$noteT = [double[]]@($d.notes | ForEach-Object { [double]$_[0] })
+$noteL = [int[]]@($d.notes | ForEach-Object { First-Lane $_[1] })
+$A = @($d.activations)
+$aT = [double[]]@($A | ForEach-Object { [double]$_.target })
+$aLo = [double[]]@($A | ForEach-Object { [double]$_.lo })
+$aHi = [double[]]@($A | ForEach-Object { [double]$_.hi })
+$aPT = [double[]]@($A | ForEach-Object { [double]$_.prev[0] })
+$aPL = [int[]]@($A | ForEach-Object { First-Lane $_.prev[1] })
+$aNT = [double[]]@($A | ForEach-Object { [double]$_.next[0] })
+$aNL = [int[]]@($A | ForEach-Object { First-Lane $_.next[1] })
+$aE = [double[]]@($A | ForEach-Object { [double]$_.end })
+$laneVk = [int[]]@($Lanes.Split(",") | ForEach-Object { [int][System.Windows.Forms.Keys]$_.Trim() })
+$odVk = [int][System.Windows.Forms.Keys]$OdKey
+
+[OdOverlay]::DemoAt = $DemoAt; [OdOverlay]::DemoShot = $DemoShot
+[OdOverlay]::Compact = [bool]$Compact; [OdOverlay]::Sound = -not $NoSound
+[OdOverlay]::LeadS = $AudioLeadMs / 1000.0; [OdOverlay]::Volume = $Volume
+[OdOverlay]::CountEvery = $CountEvery; [OdOverlay]::CountClicks = $CountClicks; [OdOverlay]::WarnS = $WarnS
+[OdOverlay]::ASpb = [double[]]@($A | ForEach-Object { if ($_.spb) { [double]$_.spb } else { 0.0 } })
+Write-Host ("Noty: {0}, aktivace: {1}, OD klavesa: {2}, drahy: {3}. F8 = pripravit, F10 = zavrit." -f $noteT.Length, $aT.Length, $OdKey, $Lanes)
+[OdOverlay]::Start($noteT, $noteL, $aT, $aLo, $aHi, $aPT, $aPL, $aNT, $aNL, $aE, $laneVk, $odVk, $OdKey, $X, $Y, $PSScriptRoot)

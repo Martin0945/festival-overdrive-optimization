@@ -1,0 +1,13 @@
+{
+  "max_multiplier": 6,
+  "streak_per_level": 10,
+  "overdrive_factor": 2.0,
+  "note_points": 34.49,
+  "sustain_points_per_beat": 24.7,
+  "sustain_tick_beats": 0.25,
+  "min_sustain_beats": 0.0,
+  "phrase_fill": 0.25,
+  "min_activation": 0.25,
+  "full_bar_beats": 32.0,
+  "max_bar": 1.0
+}

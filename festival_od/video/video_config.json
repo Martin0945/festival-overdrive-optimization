@@ -1,0 +1,48 @@
+{
+  "_comment": "Die With A Smile / Tap Vocals / 1920x1080. scan_y 640 = above the coloured hold beams (they reach up to y~720). Lane strips 10 px at lane centres for y=640.",
+  "scan_y": 640,
+  "scan_thickness": 3,
+  "lanes": [
+    [
+      746,
+      756
+    ],
+    [
+      853,
+      863
+    ],
+    [
+      960,
+      970
+    ],
+    [
+      1067,
+      1077
+    ],
+    [
+      1173,
+      1183
+    ]
+  ],
+  "hi_threshold": 70.0,
+  "lo_threshold": 20.0,
+  "noise_sigmas": 5.0,
+  "min_pulse_s": 0.03,
+  "sustain_min_s": 0.15,
+  "chord_tol_s": 0.03,
+  "od_whiteness": 0.6,
+  "phrase_gap_beats": 6.0,
+  "offset_s": 0.0,
+  "timestamps": "pos_msec",
+  "head_min_s": 0.03,
+  "head_max_s": 0.15,
+  "fall_fraction": 0.25,
+  "beat_line_min": 8.0,
+  "color_half_width": 21,
+  "line_peak_max": 90.0,
+  "od_whiteness_soft": 0.35,
+  "min_peak_fraction": 0.0,
+  "min_phrase_notes": 2,
+  "merge_onset_s": 0.08,
+  "signal_mix": 0.5
+}
