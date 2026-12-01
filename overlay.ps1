@@ -18,7 +18,6 @@ Keys (work while the game has focus):
 Sync: the first press of D/F/J/K/L after F8 is the first note of the song. Later presses keep fine-tuning the clock
 (median offset from the notes). The game must run in Windowed Fullscreen (not exclusive fullscreen).
 After the song the overlay shows a summary and saves overlay_log_*.csv (key press times).
-The on-screen texts are in Czech.
 #>
 param(
     [string]$Json = (Join-Path $PSScriptRoot "overlay.json"),
@@ -58,9 +57,7 @@ public class OdOverlay : Form
 
     static readonly Color[] LaneCol = { Color.FromArgb(60, 220, 80), Color.FromArgb(235, 50, 60),
         Color.FromArgb(240, 210, 40), Color.FromArgb(50, 160, 245), Color.FromArgb(250, 140, 30) };
-    static readonly string[] LaneName = { "zelená", "červená", "žlutá", "modrá", "oranžová" };
-    static readonly string[] LaneAcc = { "zelenou", "červenou", "žlutou", "modrou", "oranžovou" };
-    static readonly string[] LaneAfter = { "zelené", "červené", "žluté", "modré", "oranžové" };
+    static readonly string[] LaneName = { "green", "red", "yellow", "blue", "orange" };
 
     double[] nt; int[] nl;
     double[] aT, aLo, aHi, aPrevT, aNextT, aEnd; int[] aPrevL, aNextL;
@@ -244,22 +241,22 @@ public class OdOverlay : Form
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         lock (lk)
         {
-            if (!armed) { Txt(g, Compact ? "F8 = připravit" : "F8 = připravit (před začátkem písničky)", Mid, Color.White, 14, 14); Txt(g, "F10 = zavřít", Small, Color.Gray, 14, 50); return; }
-            if (double.IsNaN(t0) && Compact) { Txt(g, "Připraveno", Big, Color.White, 10, 10);
-                Txt(g, "první nota: " + LaneName[nl[0]], Mid, Color.Silver, 14, 60); return; }
-            if (double.IsNaN(t0)) { Txt(g, "Připraveno – zahraj první notu", Big, Color.White, 14, 10);
-                Txt(g, "první nota: " + LaneName[nl[0]] + "   (F8 = znovu, F10 = zavřít)", Mid, Color.Silver, 14, 56); return; }
+            if (!armed) { Txt(g, Compact ? "F8 = get ready" : "F8 = get ready (before the song starts)", Mid, Color.White, 14, 14); Txt(g, "F10 = close", Small, Color.Gray, 14, 50); return; }
+            if (double.IsNaN(t0) && Compact) { Txt(g, "Ready", Big, Color.White, 10, 10);
+                Txt(g, "first note: " + LaneName[nl[0]], Mid, Color.Silver, 14, 60); return; }
+            if (double.IsNaN(t0)) { Txt(g, "Ready – play the first note", Big, Color.White, 14, 10);
+                Txt(g, "first note: " + LaneName[nl[0]] + "   (F8 = restart, F10 = close)", Mid, Color.Silver, 14, 56); return; }
             double now = Now();
             int k = -1;
             for (int i = 0; i < aT.Length; i++) if (aT[i] > now - 0.4) { k = i; break; }
             if (now > nt[nt.Length - 1] + 2.0)    // log is saved only after the LAST NOTE
             {
-                if (Compact) { Save(); Txt(g, "Konec", Big, Color.White, 10, 10); Txt(g, "log uložen (F8 / F10)", Small, Color.Gray, 14, 60); }
+                if (Compact) { Save(); Txt(g, "Done", Big, Color.White, 10, 10); Txt(g, "log saved (F8 / F10)", Small, Color.Gray, 14, 60); }
                 else Summary(g, now);
                 return;
             }
-            if (k < 0) { Txt(g, "Žádná další aktivace – dohraj písničku", Mid, Color.Silver, 14, 14);
-                         Txt(g, string.Format(CultureInfo.InvariantCulture, "konec za {0:0} s", nt[nt.Length - 1] + 2.0 - now), Small, Color.Gray, 14, 50);
+            if (k < 0) { Txt(g, "No more activations – finish the song", Mid, Color.Silver, 14, 14);
+                         Txt(g, string.Format(CultureInfo.InvariantCulture, "end in {0:0} s", nt[nt.Length - 1] + 2.0 - now), Small, Color.Gray, 14, 50);
                          return; }
             if (Compact) DrawCompact(g, now, k); else DrawLane(g, now, k);
         }
@@ -276,9 +273,9 @@ public class OdOverlay : Form
         {
             if (WarnS > 0 && dt <= WarnS)    // get-ready phase, matches the low warning tone
                 using (var b = new SolidBrush(Color.FromArgb(70, 60, 20))) g.FillRectangle(b, 0, 0, Width, Height);
-            Txt(g, string.Format(CultureInfo.InvariantCulture, "OD {0}/{1} za {2:0} s", k + 1, aT.Length, Math.Ceiling(dt)), Mid, Color.Gray, 12, 10);
+            Txt(g, string.Format(CultureInfo.InvariantCulture, "OD {0}/{1} in {2:0} s", k + 1, aT.Length, Math.Ceiling(dt)), Mid, Color.Gray, 12, 10);
             using (var b = new SolidBrush(c)) g.FillRectangle(b, 14, 48, 26, 14);
-            Txt(g, LaneName[aNextL[k]] + " (po " + LaneAfter[aPrevL[k]] + ")", Small, Color.Gray, 46, 46);
+            Txt(g, LaneName[aNextL[k]] + " (after " + LaneName[aPrevL[k]] + ")", Small, Color.Gray, 46, 46);
             return;
         }
         if (dt > 0.07)
@@ -286,13 +283,13 @@ public class OdOverlay : Form
             int n = (int)Math.Min(CountClicks, Math.Ceiling(dt / step - 0.15));
             if (n < 1) n = 1;
             Txt(g, n.ToString(), Huge, c, 8, 4);
-            Txt(g, "mezerník:", Small, Color.Silver, 96, 20);
-            Txt(g, LaneAcc[aNextL[k]], Mid, c, 96, 40);
+            Txt(g, odName.ToUpper() + ":", Small, Color.Silver, 96, 20);
+            Txt(g, LaneName[aNextL[k]], Mid, c, 96, 40);
         }
         else
         {
             using (var b = new SolidBrush(Color.FromArgb(40, 160, 60))) g.FillRectangle(b, 0, 0, Width, Height);
-            Txt(g, "TEĎ", Huge, Color.White, 8, 4);
+            Txt(g, "NOW", Huge, Color.White, 8, 4);
         }
     }
 
@@ -300,9 +297,9 @@ public class OdOverlay : Form
     {
         double dt = aNextT[k] - now;     // activation = playing this note with the OD key
         Color head = Math.Abs(dt) < 0.07 ? Color.LimeGreen : dt < 1.0 ? Color.Gold : Color.White;
-        string when = Math.Abs(dt) < 0.07 ? "TEĎ!" : dt < 0 ? "" : string.Format(CultureInfo.InvariantCulture, "za {0:0.0} s", dt);
-        Txt(g, string.Format("Aktivace {0}/{1}  {2}", k + 1, aT.Length, when), Big, head, 12, 4);
-        Txt(g, "zahraj MEZERNÍKEM " + LaneAcc[aNextL[k]] + " notu  (po " + LaneAfter[aPrevL[k]] + ")", Mid, Color.Silver, 14, 44);
+        string when = Math.Abs(dt) < 0.07 ? "NOW!" : dt < 0 ? "" : string.Format(CultureInfo.InvariantCulture, "in {0:0.0} s", dt);
+        Txt(g, string.Format("Activation {0}/{1}  {2}", k + 1, aT.Length, when), Big, head, 12, 4);
+        Txt(g, "play the " + LaneName[aNextL[k]] + " note with " + odName.ToUpper() + "  (after " + LaneName[aPrevL[k]] + ")", Mid, Color.Silver, 14, 44);
 
         // mini highway: time runs right -> left, the white line is "now"
         const float L = 16, R = 584, top = 76, bot = 136; const double back = 0.5, ahead = 2.5;
@@ -324,8 +321,8 @@ public class OdOverlay : Form
 
         string last = "";
         foreach (var o in odPress) if (o > aT[0] - 3) last = Err(o);
-        Txt(g, string.Format(CultureInfo.InvariantCulture, "sync {0} úhozů, korekce {1:+0;-0} ms   {2}", raw.Count, corr * 1000,
-            last == "" ? "" : "poslední OD: " + last), Small, Color.Gray, 14, 154);
+        Txt(g, string.Format(CultureInfo.InvariantCulture, "sync {0} presses, offset {1:+0;-0} ms   {2}", raw.Count, corr * 1000,
+            last == "" ? "" : "last OD: " + last), Small, Color.Gray, 14, 154);
     }
 
     string Err(double press)
@@ -334,13 +331,13 @@ public class OdOverlay : Form
         for (int i = 0; i < aT.Length; i++) if (Math.Abs(press - aNextT[i]) < best) { best = Math.Abs(press - aNextT[i]); k = i; }
         double ms = (press - aNextT[k]) * 1000;      // vs. the note the activation is played on
         bool ok = Math.Abs(ms) <= 100;
-        return string.Format(CultureInfo.InvariantCulture, "#{0} {1:+0;-0} ms {2}", k + 1, ms, ok ? "OK" : ms < 0 ? "brzy" : "pozdě");
+        return string.Format(CultureInfo.InvariantCulture, "#{0} {1:+0;-0} ms {2}", k + 1, ms, ok ? "OK" : ms < 0 ? "early" : "late");
     }
 
     void Summary(Graphics g, double now)
     {
         Save();
-        Txt(g, "Konec – vyhodnocení aktivací", Mid, Color.White, 12, 4);
+        Txt(g, "Done – activation summary", Mid, Color.White, 12, 4);
         var sb = new StringBuilder();
         for (int i = 0; i < aT.Length; i++)
         {
@@ -350,7 +347,7 @@ public class OdOverlay : Form
             if (i % 4 == 3) sb.Append("\n");
         }
         Txt(g, sb.ToString(), Small, Color.Silver, 12, 32);
-        Txt(g, "log: " + savedPath + "   (F8 = další pokus, F10 = zavřít)", Small, Color.Gray, 12, 154);
+        Txt(g, "log: " + savedPath + "   (F8 = next try, F10 = close)", Small, Color.Gray, 12, 154);
     }
 
     void Save()

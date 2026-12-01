@@ -93,11 +93,11 @@ with no note in the chart). Phrase note counts (8, 9, 4, 3, 9, 8, 7, 6, 4, 8, 6,
 `python3 -m festival_od SONG.mid --track "PART GUITAR" --overlay overlay_SONG.json` writes notes and activations
 (times from the first note). `overlay.ps1` (Windows PowerShell 5.1, WinForms + C# via Add-Type, nothing to install):
 always on top, click-through, F8 get ready, F10 close. Sync = first press of D/F/J/K/L after F8, then the median offset
-of presses from notes (the Overdrive key also counts, since it plays a note). Shows "play <colour> note with SPACE",
+of presses from notes (the Overdrive key also counts, since it plays a note). Shows "play the <colour> note with SPACE",
 a mini highway or (`-Compact`) a small window right of the highway with 3–2–1–NOW. Audio count-in: low tone 4 s before
 (`-WarnS`), 3 clicks every 2 beats (`-CountClicks`/`-CountEvery`; clicks on every beat were too fast at 158 BPM) and a
 high tone on the note; `-AudioLeadMs`, `-NoSound`. After the song it saves `overlay_log_*.csv` (press times). Test without
-the game: `-DemoAt 32 -DemoShot x.png`. The game must run in Windowed Fullscreen. The on-screen texts are in Czech.
+the game: `-DemoAt 32 -DemoShot x.png`. The game must run in Windowed Fullscreen. The on-screen texts are in English.
 
 ## Next steps (ideas)
 1. Tempo map for songs with tempo changes (the biggest gap for arbitrary songs).
