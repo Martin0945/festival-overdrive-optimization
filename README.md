@@ -20,7 +20,8 @@ Built as a fun side project using Claude Code.
 ## A new song
 1. Record a run of the song (1920×1080, 60 fps, solo, **do not activate Overdrive**). Complete every phrase and
    do not pause (the song keeps running under the pause menu). No trimming needed: the lobby, breaks and the
-   results screen are recognised and left out.
+   results screen are recognised and left out. If a phrase was not completed (the Overdrive bar did not grow),
+   the program says so – record the song again.
 2. Run everything with one command (from the repository root):
    ```bash
    python3 -m festival_od data/beanie.mp4

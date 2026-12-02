@@ -10,7 +10,7 @@ from .signals import VideoConfig, sample_frame_both, frame_state
 
 def read_colors(path: str, cfg: VideoConfig, start_s: float = 0.0, end_s: Optional[float] = None,
                 progress: bool = True) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """-> (times, narrow lane colours, wide lane colours, per-frame (rings, pause) state)."""
+    """-> (times, narrow lane colours, wide lane colours, per-frame (rings, pause, Overdrive bar fill) state)."""
     import cv2
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
@@ -23,7 +23,7 @@ def read_colors(path: str, cfg: VideoConfig, start_s: float = 0.0, end_s: Option
     stamps: List[float] = []
     cols: List[np.ndarray] = []
     wides: List[np.ndarray] = []
-    states: List[Tuple[int, int]] = []
+    states: List[Tuple[int, int, float]] = []
     i = 0
     while True:
         ok, frame = cap.read()
@@ -46,7 +46,7 @@ def read_colors(path: str, cfg: VideoConfig, start_s: float = 0.0, end_s: Option
     t = np.asarray(stamps)
     if cfg.timestamps == "index" or not np.all(np.diff(t) > 0):
         t = idx_times        # missing or broken timestamps -> assume constant frame rate
-    return t, np.asarray(cols), np.asarray(wides), np.asarray(states, dtype=np.int32).reshape(-1, 2)
+    return t, np.asarray(cols), np.asarray(wides), np.asarray(states, dtype=np.float64).reshape(-1, 3)
 
 
 def save_frame(path: str, out_png: str, at_s: float, cfg: Optional[VideoConfig] = None,

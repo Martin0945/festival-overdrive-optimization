@@ -9,13 +9,14 @@ Every version can be released on its own and verified with one or two runs in th
 - Overlay sync matches key presses by lane (fixes a 150 ms drift on dense songs)
 - More sensitive detection in noisy lanes (animated background showing through the outer lanes)
 
-## v0.3.0-beta – video without trimming *(in progress)*
-- *(done)* Detect the highway by the five coloured rings at the hit line
-- *(done)* Four states: **playing / break in the song / player pause (Esc) / end**. Lobby, breaks, pauses and fades
+## v0.3.0-beta – video without trimming *(done)*
+- Detect the highway by the five coloured rings at the hit line
+- Four states: **playing / break in the song / player pause (Esc) / end**. Lobby, breaks, pauses and fades
   are left out; a pause close to notes gives a warning (the song keeps running under the menu)
-- Test a recording without playing: does a phrase lose its glow all at once? If so, catch that moment or measure
-  the glow at the top of the highway, so phrases no longer have to be played perfectly
-- **Verify:** a recording with the lobby at both ends, a song with a break, one Esc pause
+- Lift notes (grey triangle behind a note) are separate notes
+- A phrase that did not fill the Overdrive bar (+25 %) is reported as lost. Rebuilding a lost phrase from one run
+  is not possible (a phrase can be longer than the visible highway) – that moves to v0.7 (merging runs)
+- **Verified:** Basket Case with the lobby at both ends, two breaks and an Esc pause; a run with phrase 2 broken
 
 ## v0.4.0-beta – the song is recognised automatically
 - Read artist, title and instrument from the HUD (Windows built-in OCR)
@@ -39,7 +40,8 @@ Every version can be released on its own and verified with one or two runs in th
 ## v0.7.0-beta – one program, two modes
 - Start one program and play: an unknown song is **learned**, a known song (OCR or note fingerprint) gets
   **advice**
-- A broken run (lost phrase, pause) is detected; the program offers to learn again or to merge runs
+- A broken run (lost phrase, pause) is detected; the program offers to learn again or to merge runs: every
+  phrase is taken from a run in which it was completed
 - **Verify:** new song, second run, then another known song – no manual steps
 
 ## v0.8.0-beta – target note marked on the highway

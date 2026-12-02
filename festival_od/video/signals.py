@@ -51,6 +51,8 @@ class VideoConfig:
     lift_frames: int = 2
     # song state (v0.3): the highway is on screen when the coloured rings at the hit line are visible.
     # Empty ring_x = off (the whole video is treated as playing).
+    od_bar_rows: List[int] = field(default_factory=lambda: [903, 905])   # rows through the Overdrive bar
+    od_bar_x: List[int] = field(default_factory=list)  # [left, right] end of the bar; empty = not measured
     ring_y: int = 870                 # pixel row through the rings at the hit line
     ring_x: List[int] = field(default_factory=list)    # ring centres, one per lane
     ring_hue: List[int] = field(default_factory=list)  # OpenCV hue (0-179) of every ring
@@ -102,13 +104,13 @@ def sample_frame(frame_bgr: np.ndarray, cfg: VideoConfig) -> np.ndarray:
     return sample_frame_both(frame_bgr, cfg)[0]
 
 
-def frame_state(frame_bgr: np.ndarray, cfg: VideoConfig) -> Tuple[int, int]:
-    """-> (number of visible hit-line rings, 1 if the player's pause menu is open).
+def frame_state(frame_bgr: np.ndarray, cfg: VideoConfig) -> Tuple[int, int, float]:
+    """-> (number of visible hit-line rings, 1 if the player's pause menu is open, Overdrive bar fill 0..1 or -1).
 
     Rings: saturated pixels of the expected hue around each ring centre. Pause menu (Esc): a uniform dark navy
     bar at the top of the screen with the yellow-underlined 'SONG MENU' tab (the song keeps running under it)."""
     if not cfg.ring_x:
-        return len(cfg.lanes), 0
+        return len(cfg.lanes), 0, -1.0
     y0 = max(0, cfg.ring_y - 10)
     band = frame_bgr[y0:cfg.ring_y + 10]
     rings = 0
@@ -132,7 +134,19 @@ def frame_state(frame_bgr: np.ndarray, cfg: VideoConfig) -> Tuple[int, int]:
         yellow = np.mean((tab[:, 1] > 200) & (tab[:, 2] > 200) & (tab[:, 0] < 120))
         if m[0] > 40 and m[1] < 30 and m[2] < 30 and sd.max() < 10 and yellow > 0.8:
             pause = 1
-    return rings, pause
+    return rings, pause, od_fill(frame_bgr, cfg)
+
+
+def od_fill(frame_bgr: np.ndarray, cfg: VideoConfig) -> float:
+    """Overdrive bar under the hit line: fraction of its length that is orange (25 % per completed phrase)."""
+    if not cfg.od_bar_x or frame_bgr.shape[0] <= max(cfg.od_bar_rows):
+        return -1.0
+    x0, x1 = cfg.od_bar_x
+    n = 0.0
+    for y in cfg.od_bar_rows:
+        r = frame_bgr[y, x0:x1].astype(np.int32)
+        n += np.count_nonzero((r[:, 2] > 180) & (r[:, 1] > 80) & (r[:, 1] < 210) & (r[:, 0] < 100))
+    return float(min(1.0, n / len(cfg.od_bar_rows) / max(1, x1 - x0)))
 
 
 def _runs(flags: np.ndarray):

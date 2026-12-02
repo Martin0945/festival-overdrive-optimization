@@ -26,6 +26,7 @@ def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Opti
     if fps < 50:
         log("WARNING: recorded below 50 fps. A note head is on the scan line for only ~0.06 s (1-2 frames at "
             "30 fps), so notes get missed or mistimed. Record at 60 fps.")
+    all_t, bar = times, state[:, 2]
     song = song_states(times, state, cfg)
     if cfg.ring_x and song["segments"]:
         log_states(song, log)
@@ -66,12 +67,43 @@ def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Opti
         f"{sum(1 for n in chart.notes if n.length > 0)}  glowing pulses: {n_od}  phrases: {len(chart.phrases)}")
     hist, _ = np.histogram([e.white for e in events], bins=10, range=(0, 1))
     log(f"Whiteness histogram (0.0-1.0 in steps of 0.1; glow threshold {cfg.od_whiteness}): {hist.tolist()}")
-    for i, ph in enumerate(getattr(chart, "phrase_info", []), 1):
+    info = getattr(chart, "phrase_info", [])
+    bar_ok = bool(np.any(bar > 0.05))
+    lost = []
+    for i, ph in enumerate(info, 1):
+        note = ""
+        if bar_ok:
+            a, b, ok = phrase_bar(all_t, bar, ph["end_s"])
+            note = f"  Overdrive bar {a * 100:.0f}% -> {b * 100:.0f}%"
+            if ok is False:
+                note += "  NOT COMPLETED"
+                lost.append(i)
+            elif ok is None:
+                note += " (full, cannot check)"
         log(f"  phrase {i:2d}: video {fmt_video_time(ph['start_s'])} - {fmt_video_time(ph['end_s'])}  "
-            f"({ph['notes']} glowing notes)")
+            f"({ph['notes']} glowing notes){note}")
     chart.warnings = check_pauses(song, events, cfg, log) if song else []
+    if lost:
+        msg = (f"WARNING: phrase {', '.join(map(str, lost))} did not fill the Overdrive bar - a glowing note was missed, "
+               f"so the phrase is shorter than in the game (or missing). The plan is probably wrong: record the song "
+               f"again and complete every phrase.")
+        chart.warnings.append(msg)
+        log(msg)
     chart.song_states = song
     return chart, events, stats, times, colors
+
+
+def phrase_bar(t, bar, end_s, before_s=0.4, after_s=(0.2, 1.5)):
+    """Overdrive bar fill just before the last glowing note reaches the scan line and the highest fill shortly
+    after it is played. -> (before, after, ok): ok False = no +25 % jump (phrase lost), None = bar was full."""
+    pre = bar[(t >= end_s - before_s - 0.2) & (t <= end_s - before_s) & (bar >= 0)]
+    post = bar[(t >= end_s + after_s[0]) & (t <= end_s + after_s[1]) & (bar >= 0)]
+    if not len(pre) or not len(post):
+        return 0.0, 0.0, None
+    a, b = float(np.median(pre)), float(post.max())
+    if a >= 0.9:
+        return a, b, None
+    return a, b, b - a >= 0.1
 
 
 def log_states(st, log):
@@ -93,7 +125,9 @@ def check_pauses(st, events, cfg, log, near_s: float = 1.0):
         after = ts[ts > b]
         gap_b = a - before[-1] if len(before) else 1e9
         gap_a = after[0] - b if len(after) else 1e9
-        if min(gap_b, gap_a) < near_s:
+        if not len(after):
+            log(f"  pause at {fmt_video_time(a)}: no notes after it (the song was left or the recording ends) - OK")
+        elif min(gap_b, gap_a) < near_s:
             msg = (f"WARNING: player pause at {fmt_video_time(a)} ({b - a:.1f} s) with notes {gap_b:.1f} s before / "
                    f"{gap_a:.1f} s after it. The song keeps running under the menu, so notes there may be missing "
                    f"and a phrase may have been lost. Record the song again without pausing.")

@@ -22,8 +22,8 @@ For a Fortnite Festival song, find exactly where to activate Overdrive (double p
 - `config.json` – game rules (see below).
 - `video/` – extraction: `extract.py` (video → Chart, shared by both CLIs), `signals.py` (detection, chart building),
   `capture.py` (OpenCV), `midiwriter.py`, `debug.py` (signal plot, events CSV, phrase time image), `calibrate.py` (fit of points per note/hold), `__main__.py` (CLI), `video_config.json`.
-- `tests/test_all.py` (7 tests incl. DP vs. brute force) and `tests/test_video.py` (15 tests, synthetic video):
-  `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (22 tests, all pass).
+- `tests/test_all.py` (7 tests incl. DP vs. brute force) and `tests/test_video.py` (16 tests, synthetic video):
+  `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (23 tests, all pass).
 - `overlay.ps1` – Windows overlay (see below).
 
 ## Game rules – VERIFIED by the user (in-game measurements, Tap Vocals)
@@ -100,6 +100,14 @@ Pause: the image under the menu is FROZEN while the song keeps running, so notes
 within 1 s is reported as a warning (re-record). Live mode (later) will need to tell a break from the end while
 playing: the HUD timeline bottom left shows the remaining play sections as thick dark blocks.
 Without `ring_x` in the config (synthetic tests) the whole video is analysed.
+
+## Lost phrases (Overdrive bar)
+`od_fill` measures the Overdrive bar under the hit line (rows y 903/905, x 630–1303, orange pixels; 25 % per phrase,
+verified 25/49/73/98 %). For every phrase: bar 0.4–0.6 s before the last glowing note reaches the scan line vs the
+highest fill 0.2–1.5 s after it; no +10 % jump = phrase NOT COMPLETED (warning), bar ≥ 90 % = cannot check. A lost
+phrase cannot be rebuilt from one run (it can be longer than the visible highway); v0.7 will merge runs. Verified on
+`data/basket_case_failed.mp4` (phrase 2 broken on purpose: 3 of 6 glowing notes seen, bar stayed at 25 %; the
+recording was stopped with Esc – a pause with no notes after it is treated as leaving the song, not a warning).
 
 ## Lift notes (grey triangle)
 A lift (played by pressing or releasing the key, counts as a normal note) sits right behind a note in the same lane

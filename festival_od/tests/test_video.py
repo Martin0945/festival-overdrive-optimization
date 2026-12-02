@@ -143,6 +143,15 @@ class VideoExtraction(unittest.TestCase):
         self.assertFalse(play[np.searchsorted(t, 33)])           # break
         self.assertFalse(play[np.searchsorted(t, 4.2)])          # lobby
 
+    def test_phrase_bar_detects_a_lost_phrase(self):
+        from festival_od.video.extract import phrase_bar
+        t = np.arange(0, 30, 1 / 60)
+        bar = np.where(t < 10.5, 0.0, 0.25)                      # phrase 1 ends at 10 s and fills the bar
+        bar = np.where(t >= 25.5, 1.0, bar)                      # later: full bar
+        self.assertTrue(phrase_bar(t, bar, 10.0)[2])
+        self.assertFalse(phrase_bar(t, bar, 18.0)[2])            # phrase 2 at 18 s: bar stays at 25 % = lost
+        self.assertIsNone(phrase_bar(t, bar, 28.0)[2])           # full bar: cannot check
+
     def test_fit_beat_grid_with_missing_and_spurious_lines(self):
         from festival_od.video.signals import fit_beat_grid
         rnd = np.random.default_rng(3)

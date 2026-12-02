@@ -63,5 +63,13 @@
   "ring_half_width": 40,
   "min_rings": 4,
   "state_margin_s": 0.3,
-  "min_play_s": 2.0
+  "min_play_s": 2.0,
+  "od_bar_rows": [
+    903,
+    905
+  ],
+  "od_bar_x": [
+    630,
+    1303
+  ]
 }
