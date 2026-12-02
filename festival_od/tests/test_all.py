@@ -14,12 +14,11 @@ def simple_rules(**kw):
 
 
 class HandChecked(unittest.TestCase):
-    def test_waiting_beats_greedy(self):
+    def test_waiting_for_the_dense_part(self):
         beats = [0, 1, 2, 3, 10, 11, 12, 13]
         chart = Chart([Note(b) for b in beats], [(0, 2)])
         res = Optimizer(chart, simple_rules()).solve()
         self.assertAlmostEqual(res.base_score, 8)
-        self.assertAlmostEqual(res.greedy_score, 8 + 2)     # window [1,5) covers notes 2,3
         self.assertAlmostEqual(res.optimal_score, 8 + 4)    # wait for the dense part
         self.assertEqual(len(res.activations), 1)
         self.assertAlmostEqual(res.activations[0].start, 10, places=3)
@@ -99,7 +98,6 @@ class BruteForce(unittest.TestCase):
             res = opt.solve()
             self.assertAlmostEqual(res.optimal_score, self.brute(opt), places=6,
                                    msg=f"trial {trial}")
-            self.assertGreaterEqual(res.optimal_score, res.greedy_score - 1e-9)
 
 
 def vlq(n):

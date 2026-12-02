@@ -17,7 +17,7 @@ For a Fortnite Festival song, find exactly where to activate Overdrive (double p
 - `optimizer.py` – DP over "the first phrase not used yet"; activation start candidates: just before a note, window end
   just at a note, earliest possible moment. The base score assumes a perfect run.
 - `__main__.py` – CLI. `python3 -m festival_od data/SONG.mp4 [--timesig 3/4] [--debug]` = whole pipeline into
-  `songs/SONG/` (chart.mid, overlay.json, plan.txt; `--debug` adds events.csv and phrases.png) and prints the overlay
+  `songs/SONG/` (overlay.json, plan.txt = summary only; `--debug` adds chart.mid, events.csv and phrases.png) and prints the overlay
   command. With a `.mid`/`.chart` it only optimizes (`--track`, `--list-tracks`, `--overlay out.json`).
 - `config.json` – game rules (see below).
 - `video/` – extraction: `extract.py` (video → Chart, shared by both CLIs), `signals.py` (detection, chart building),
@@ -142,7 +142,10 @@ always on top, click-through, F8 get ready, F10 close. Sync = first press of D/F
 residual (the Overdrive key counts as any lane). The older nearest-note fit drifted by 150 ms on dense 4 Raws. Shows "play the <colour> note with SPACE",
 a mini highway or (`-Compact`) a small window right of the highway with 3–2–1–NOW. Audio count-in: low tone 4 s before
 (`-WarnS`), 3 clicks every 2 beats (`-CountClicks`/`-CountEvery`; clicks on every beat were too fast at 158 BPM) and a
-high tone on the note; `-AudioLeadMs`, `-NoSound`. With `-Log` it saves `overlay_log_*.csv` (press times) next to the JSON. Test without
+high tone on the note; `-AudioLeadMs`, `-NoSound`. With `-Log` it saves `overlay_log_*.csv` (press times) next to the JSON. After F10 it prints a console report
+(notes matched to a press in the right lane within 100 ms, counted only up to the last press; every activation
++/- ms OK/early/late/not pressed; planned score). Lifts played by releasing a key are not logged, so they count as
+unmatched. `-ReplayLog overlay_log_X.csv` prints that report for a saved log without the game. Test without
 the game: `-DemoAt 32 -DemoShot x.png`. The game must run in Windowed Fullscreen. The on-screen texts are in English.
 
 ## Next steps (ideas)

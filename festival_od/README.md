@@ -5,8 +5,8 @@ dependencies (Python 3.8+); video extraction needs OpenCV and NumPy. Run everyth
 
 ## One command
 `python3 -m festival_od VIDEO.mp4 [--timesig 3/4] [--bpm auto|120] [--tempo-map map.json] [--name NAME] [--debug]`
-extracts the chart, optimizes and writes `songs/NAME/` (`chart.mid`, `overlay.json`, `plan.txt`; with `--debug`
-also `events.csv` and `phrases.png`). Start the overlay with `sh overlay.sh NAME` (WSL) or `.\overlay.cmd NAME`.
+extracts the chart, optimizes and writes `songs/NAME/` (`overlay.json`, `plan.txt`; with `--debug`
+also `chart.mid`, `events.csv` and `phrases.png`). Start the overlay with `sh overlay.sh NAME` (WSL) or `.\overlay.cmd NAME`.
 
 ## Optimizer
 ```
@@ -16,7 +16,7 @@ python3 -m festival_od song.chart                      # Clone Hero / YARG forma
 python3 -m festival_od song.mid --rules my_rules.json
 python3 -m festival_od song.mid --track "PART GUITAR" --overlay overlay_song.json   # data for overlay.ps1
 ```
-Output: base score, score with greedy activation (as soon as possible), optimal score and the list of activations
+Output: base score, optimal score and the list of activations
 (measure, beat in measure, time from the first note, bar fill, gain).
 
 **Model:** dynamic programming over "the first phrase not used yet". Activation start candidates: just before a note,

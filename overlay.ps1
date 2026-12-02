@@ -39,7 +39,8 @@ param(
     [double]$WarnS = 4,
     [double]$DemoAt = -1,          # test: start already synced at this song time, screenshot after 2.5 s, close
     [string]$DemoShot = "",
-    [switch]$Log                   # save overlay_log_*.csv (key press times) next to the JSON file
+    [switch]$Log,                  # save overlay_log_*.csv (key press times) next to the JSON file
+    [string]$ReplayLog = ""        # test: print the after-song report for a saved overlay_log_*.csv and exit
 )
 
 $cs = @'
@@ -138,7 +139,7 @@ public class OdOverlay : Form
         StartPosition = FormStartPosition.Manual; Size = new Size(600, 178);
         BackColor = Color.FromArgb(18, 18, 26); Opacity = 0.88; DoubleBuffered = true;
         var ui = new System.Windows.Forms.Timer(); ui.Interval = 15; ui.Tick += (s, e) => Invalidate(); ui.Start();
-        FormClosing += (s, e) => Save();
+        FormClosing += (s, e) => { Save(); if (DemoAt < 0) Report = BuildReport(); };
     }
 
     protected override CreateParams CreateParams
@@ -389,6 +390,73 @@ public class OdOverlay : Form
         Txt(g, "log: " + savedPath + "   (F8 = next try, F10 = close)", Small, Color.Gray, 12, 154);
     }
 
+    // ---------------------------------------------------------------- console report (printed after F10)
+    public static string Report = "";
+
+    // test without the game: the report for a saved key log (song_time_s,key)
+    public static string ReplayReport(double[] noteT, int[] noteL, double[] t, double[] nextT, string[] keyTimes, string[] keys)
+    {
+        var f = new OdOverlay();
+        f.nt = noteT; f.nl = noteL; f.aT = t; f.aNextT = nextT; f.armed = true; f.t0 = 0;
+        for (int i = 0; i < keys.Length; i++)
+        {
+            double s = double.Parse(keyTimes[i], CultureInfo.InvariantCulture);
+            f.log.Add(new KeyValuePair<double, string>(s, keys[i]));
+            if (keys[i] == "OD") f.odPress.Add(s);
+        }
+        return f.BuildReport();
+    }
+
+    string BuildReport()
+    {
+        lock (lk)
+        {
+            if (!armed || double.IsNaN(t0) || log.Count == 0) return "No song was played (F8, then the first note starts the clock).";
+            var presses = new List<KeyValuePair<double, int>>();        // song time, lane (-1 = OD key)
+            foreach (var kv in log)
+                presses.Add(new KeyValuePair<double, int>(kv.Key - t0 - corr, kv.Value == "OD" ? -1 : kv.Value[4] - '0'));
+            double lastPress = presses[presses.Count - 1].Key;
+            var used = new bool[presses.Count];
+            int played = 0, hit = 0;
+            for (int i = 0; i < nt.Length; i++)
+            {
+                if (nt[i] > lastPress + 0.2) break;                     // closed early: only the part that was played
+                played++;
+                int best = -1;
+                for (int j = 0; j < presses.Count; j++)
+                {
+                    if (used[j] || Math.Abs(presses[j].Key - nt[i]) > 0.1) continue;
+                    int ln = presses[j].Value;
+                    bool ok = ln < 0 || (NoteMask != null ? ((NoteMask[i] >> ln) & 1) == 1 : nl[i] == ln);
+                    if (ok && (best < 0 || Math.Abs(presses[j].Key - nt[i]) < Math.Abs(presses[best].Key - nt[i]))) best = j;
+                }
+                if (best >= 0) { used[best] = true; hit++; }
+            }
+            var sb = new StringBuilder();
+            sb.AppendLine("--- Song summary (last try; estimated from your key presses, the game score is the truth) ---");
+            if (played < nt.Length) sb.AppendLine(string.Format("Closed early: {0} of {1} notes were due.", played, nt.Length));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "Notes matched to a key press in the right lane (+-100 ms): {0}/{1} ({2:0}%)",
+                hit, played, played > 0 ? 100.0 * hit / played : 0));
+            int onTime = 0, due = 0; var acts = new StringBuilder();
+            for (int i = 0; i < aT.Length; i++)
+            {
+                if (aNextT[i] > lastPress + 0.2) break;
+                due++;
+                double b = double.NaN;
+                foreach (var o in odPress) if (Math.Abs(o - aNextT[i]) < 1.5 && (double.IsNaN(b) || Math.Abs(o - aNextT[i]) < Math.Abs(b - aNextT[i]))) b = o;
+                if (double.IsNaN(b)) { acts.Append(string.Format("  #{0} not pressed\n", i + 1)); continue; }
+                string e = Err(b);
+                if (e.EndsWith("OK")) onTime++;
+                acts.Append("  " + e + "\n");
+            }
+            sb.AppendLine(string.Format("Overdrive activations on time (+-100 ms): {0}/{1}", onTime, due));
+            sb.Append(acts.ToString());
+            if (SaveLog && savedPath != "") sb.AppendLine("Key log: " + savedPath);
+            return sb.ToString().TrimEnd();
+        }
+    }
+
     void Save()
     {
         lock (lk)
@@ -455,4 +523,16 @@ $odVk = [int][System.Windows.Forms.Keys]$OdKey
 [OdOverlay]::CountEvery = $CountEvery; [OdOverlay]::CountClicks = $CountClicks; [OdOverlay]::WarnS = $WarnS
 [OdOverlay]::ASpb = [double[]]@($A | ForEach-Object { if ($_.spb) { [double]$_.spb } else { 0.0 } })
 Write-Host ("Notes: {0}, activations: {1}, OD key: {2}, lanes: {3}. F8 = get ready, F10 = close." -f $noteT.Length, $aT.Length, $OdKey, $Lanes)
-[OdOverlay]::Start($noteT, $noteL, $aT, $aLo, $aHi, $aPT, $aPL, $aNT, $aNL, $aE, $laneVk, $odVk, $OdKey, $X, $Y, (Split-Path -Parent (Resolve-Path $Json)))
+
+if ($ReplayLog) {
+    $rows = @(Get-Content $ReplayLog | Where-Object { $_ -match '^[0-9.-]+,' } | ForEach-Object { , ($_ -split ',') })
+    $rep = [OdOverlay]::ReplayReport($noteT, $noteL, $aT, $aNT, [string[]]@($rows | ForEach-Object { $_[0] }), [string[]]@($rows | ForEach-Object { $_[1] }))
+} else {
+    [OdOverlay]::Start($noteT, $noteL, $aT, $aLo, $aHi, $aPT, $aPL, $aNT, $aNL, $aE, $laneVk, $odVk, $OdKey, $X, $Y, (Split-Path -Parent (Resolve-Path $Json)))
+    $rep = [OdOverlay]::Report
+}
+if ($rep) {
+    Write-Host ""
+    Write-Host $rep
+    if ($d.score_optimal) { Write-Host ("Planned score with a perfect run: " + ([double]$d.score_optimal).ToString("N0", [Globalization.CultureInfo]::InvariantCulture)) }
+}

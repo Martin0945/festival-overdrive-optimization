@@ -34,7 +34,6 @@ class Activation:
 class Result:
     base_score: float
     optimal_score: float
-    greedy_score: float
     activations: List[Activation]
 
 
@@ -145,15 +144,4 @@ class Optimizer:
             if gain > 0:
                 acts.append(Activation(t, end, bar, gain))
             j = nj
-        return Result(self.base, self.base + f[0], self._greedy(), acts)
-
-    def _greedy(self) -> float:
-        """Baseline: activate as soon as the minimum bar is reached."""
-        total, j = 0.0, 0
-        while True:
-            t_min = self._t_min(j)
-            if t_min is None:
-                return self.base + total
-            _, end, gain = self._window(j, t_min)
-            total += gain
-            j = bisect_left(self.pt, end)
+        return Result(self.base, self.base + f[0], acts)

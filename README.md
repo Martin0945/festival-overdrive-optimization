@@ -27,7 +27,7 @@ Built as a fun side project using Claude Code.
    python3 -m festival_od data/beanie.mp4
    ```
    It extracts the chart, finds the best activations and saves everything into `songs/beanie/`:
-   `chart.mid`, `overlay.json` and `plan.txt` (the plan as text). Compare the printed number of notes, chords and
+   `overlay.json` (for the overlay) and `plan.txt` (notes, phrases and scores; the activations are printed). Compare the printed number of notes, chords and
    phrases with the game. Options: `--timesig 3/4` (measure numbers only), `--bpm 120` (instead of the automatic
    tempo), `--name`, `--debug`.
 3. Start the overlay with the shared launcher and the song name (the exact command is printed at the end of step 2):
@@ -38,6 +38,8 @@ Built as a fun side project using Claude Code.
    an unknown name lists the available songs. F8 = get ready (before the song), F10 = close. The overlay syncs to
    your key presses on D F J K L. Options can be appended: `-NoSound`, `-CountEvery 3`, `-CountClicks`, `-WarnS`,
    `-AudioLeadMs`, `-Volume`, `-OdKey LShiftKey`, `-X`/`-Y`, `-Log`.
+   After F10 the console shows a short summary of the last try: notes matched to a key press in the right lane
+   and whether every Overdrive activation was pressed on time (an estimate; the game score is the truth).
 
 **Debug files** are written only with `--debug`: `events.csv` (every detected note) and `phrases.png` (a "time image"
 of every phrase – count the white notes between the red lines and compare with the game). The overlay saves

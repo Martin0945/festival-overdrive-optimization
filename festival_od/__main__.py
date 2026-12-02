@@ -25,9 +25,7 @@ def report(chart, res):
     out = [f"Notes: {n_single} ({len(chart.notes)} onsets, {chords} chords)   "
            f"Overdrive phrases: {len(chart.phrase_completions())}",
            f"Base score (no Overdrive): {res.base_score:,.0f}",
-           f"Greedy activation:         {res.greedy_score:,.0f}",
-           f"Optimal activation:        {res.optimal_score:,.0f}  (+{res.optimal_score - res.base_score:,.0f}, "
-           f"+{res.optimal_score - res.greedy_score:,.0f} vs greedy)", ""]
+           f"Optimal activation:        {res.optimal_score:,.0f}  (+{res.optimal_score - res.base_score:,.0f})", ""]
     for i, x in enumerate(res.activations, 1):
         m, b = chart.measure_at(x.start)
         m2, b2 = chart.measure_at(x.end)
@@ -84,7 +82,8 @@ def main(argv=None):
 
 
 def run_song(a):
-    """Screen recording -> songs/<name>/ with chart.mid, overlay.json and plan.txt (start it with overlay.sh NAME)."""
+    """Screen recording -> songs/<name>/ with overlay.json and plan.txt (start it with overlay.sh NAME);
+    --debug adds chart.mid, events.csv and phrases.png."""
     from .video.signals import VideoConfig
     from .video.extract import extract_chart
     from .video.midiwriter import write_midi
@@ -102,24 +101,29 @@ def run_song(a):
         print(err, file=sys.stderr)
         return 1
     extracted = chart                                     # keeps phrase_info (video times) for the debug image
-    mid = os.path.join(out, "chart.mid")
-    write_midi(chart, mid, "PART GUITAR", "expert")
-    chart = load_chart(mid, track="PART GUITAR")          # same chart as `python3 -m festival_od chart.mid`
+    # round trip through MIDI: the optimizer sees exactly what `python3 -m festival_od chart.mid` would
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        mid = os.path.join(out if a.debug else tmp, "chart.mid")
+        write_midi(chart, mid, "PART GUITAR", "expert")
+        chart = load_chart(mid, track="PART GUITAR")
     rules = Rules.load(a.rules)
     res = Optimizer(chart, rules, a.horizon).solve()
-    lines = report(chart, res) + [""] * bool(getattr(extracted, "warnings", [])) + getattr(extracted, "warnings", [])
-    print("\n" + "\n".join(lines))
+    warnings = getattr(extracted, "warnings", [])
+    lines = report(chart, res)
+    print("\n" + "\n".join(lines + [""] * bool(warnings) + warnings))
+    summary = lines[:lines.index("")]                     # notes, phrases, scores (the activations are in the overlay)
     with open(os.path.join(out, "plan.txt"), "w", encoding="utf-8") as f:
-        f.write(f"{os.path.basename(a.chart)}\n\n" + "\n".join(lines) + "\n")
+        f.write("\n".join([os.path.basename(a.chart)] + summary + [""] * bool(warnings) + warnings) + "\n")
     write_overlay(os.path.join(out, "overlay.json"), chart, rules, res, a.horizon)
     if a.debug:
         from .video.debug import dump_events, phrase_image
         dump_events(events, cfg, os.path.join(out, "events.csv"))
         print("Debug: rendering phrases.png ...")
         n = phrase_image(a.chart, cfg, extracted, events, os.path.join(out, "phrases.png"))
-        print(f"Debug: wrote events.csv and phrases.png ({n} phrases)")
+        print(f"Debug: wrote chart.mid, events.csv and phrases.png ({n} phrases)")
     extra = " -Log" if a.debug else ""
-    print(f"\nSaved to {os.path.relpath(out)}/ (chart.mid, overlay.json, plan.txt)")
+    print(f"\nSaved to {os.path.relpath(out)}/ (overlay.json, plan.txt)")
     print("Start the overlay:")
     print(f"  WSL:      sh {os.path.relpath(os.path.join(REPO_DIR, 'overlay.sh'))} {name}{extra}")
     print(f"  Windows:  .\\overlay.cmd {name}{extra}   (double-click overlay.cmd = the newest song)")
