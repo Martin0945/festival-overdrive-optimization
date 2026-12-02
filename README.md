@@ -24,17 +24,19 @@ Built as a fun side project using Claude Code.
    the program says so – record the song again.
 2. Run everything with one command (from the repository root):
    ```bash
-   python3 -m festival_od data/beanie.mp4
+   python3 -m festival_od data/recording.mp4
    ```
-   It extracts the chart, finds the best activations and saves everything into `songs/beanie/`:
-   `overlay.json` (for the overlay) and `plan.txt` (notes, phrases and scores; the activations are printed). Compare the printed number of notes, chords and
-   phrases with the game. Options: `--timesig 3/4` (measure numbers only), `--bpm 120` (instead of the automatic
+   It reads the artist, title and instrument from the HUD (Windows built-in OCR), extracts the chart, finds the best
+   activations and saves into `songs/TITLE_INSTRUMENT/` (e.g. `songs/beanie_tap_vocals/`): `overlay.json` (for the
+   overlay) and `plan.txt` (notes, phrases and scores; the activations are printed). The video file name does not
+   matter (without OCR, e.g. outside Windows, the folder is named after it). Compare the printed number of notes,
+   chords and phrases with the game. Lead and drums use a 4x multiplier (their point values are not verified). Options: `--timesig 3/4` (measure numbers only), `--bpm 120` (instead of the automatic
    tempo), `--name`, `--debug`.
 3. Start the overlay with the shared launcher and the song name (the exact command is printed at the end of step 2):
    ```bash
-   sh overlay.sh beanie              # from WSL
+   sh overlay.sh beanie_tap_vocals   # from WSL
    ```
-   or `.\overlay.cmd beanie` in Windows. Without a name (or by double-clicking `overlay.cmd`) the newest song is used;
+   or `.\overlay.cmd beanie_tap_vocals` in Windows. Without a name (or by double-clicking `overlay.cmd`) the newest song is used;
    an unknown name lists the available songs. F8 = get ready (before the song), F10 = close. The overlay syncs to
    your key presses on D F J K L. Options can be appended: `-NoSound`, `-CountEvery 3`, `-CountClicks`, `-WarnS`,
    `-AudioLeadMs`, `-Volume`, `-OdKey LShiftKey`, `-X`/`-Y`, `-Log`.

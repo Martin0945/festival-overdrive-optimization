@@ -18,9 +18,9 @@ Every version can be released on its own and verified with one or two runs in th
   is not possible (a phrase can be longer than the visible highway) – that moves to v0.7 (merging runs)
 - **Verified:** Basket Case with the lobby at both ends, two breaks and an Esc pause; a run with phrase 2 broken
 
-## v0.4.0-beta – the song is recognised automatically
-- Read artist, title and instrument from the HUD (Windows built-in OCR)
-- Song folders named by title and instrument (`die_with_a_smile_tap_vocals`)
+## v0.4.0-beta – the song is recognised automatically *(in progress)*
+- *(done)* Read artist, title and instrument from the HUD (Windows built-in OCR)
+- *(done)* Song folders named by title and instrument (`die_with_a_smile_tap_vocals`); lead/drums use 4x
 - Optional check of the note count against the results screen
 - **Verify:** 3 songs, one song on two instruments
 

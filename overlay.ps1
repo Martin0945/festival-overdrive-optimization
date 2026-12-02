@@ -498,8 +498,13 @@ if (-not $Json -or -not (Test-Path $Json)) {
     Write-Host ("Song not found: '{0}'. Available: {1}" -f $(if ($Song) { $Song } else { $Json }), ($(if ($have) { $have -join ", " } else { "none - run python3 -m festival_od VIDEO first" })))
     exit 1
 }
-Write-Host ("Song: {0}" -f (Split-Path -Leaf (Split-Path -Parent (Resolve-Path $Json))))
 $d = Get-Content -Raw -Encoding UTF8 $Json | ConvertFrom-Json
+$folder = Split-Path -Leaf (Split-Path -Parent (Resolve-Path $Json))
+if ($d.title) {
+    $who = if ($d.artist) { "{0} - {1}" -f $d.artist, $d.title } else { $d.title }
+    Write-Host ("Song: {0} ({1})   [{2}]" -f $who, $d.instrument, $folder)
+}
+else { Write-Host ("Song: {0}" -f $folder) }
 function First-Lane($l) { if ($l -and @($l).Count -gt 0) { [int]@($l)[0] } else { 0 } }
 $noteT = [double[]]@($d.notes | ForEach-Object { [double]$_[0] })
 $noteL = [int[]]@($d.notes | ForEach-Object { First-Lane $_[1] })

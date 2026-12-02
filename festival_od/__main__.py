@@ -1,6 +1,5 @@
 import argparse
 import os
-import re
 import sys
 
 from .model import Rules
@@ -90,9 +89,7 @@ def run_song(a):
     if not os.path.isfile(a.chart):
         print(f"Video not found: {a.chart}", file=sys.stderr)
         return 1
-    name = a.name or re.sub(r"[^a-z0-9]+", "_", os.path.splitext(os.path.basename(a.chart))[0].lower()).strip("_") or "song"
-    out = os.path.join(a.out_dir, name)
-    os.makedirs(out, exist_ok=True)
+    from .video.hud import label, read_song_info, slug
     cfg = VideoConfig.load(a.config)
     num, den = (int(x) for x in a.timesig.split("/"))
     try:
@@ -101,6 +98,23 @@ def run_song(a):
         print(err, file=sys.stderr)
         return 1
     extracted = chart                                     # keeps phrase_info (video times) for the debug image
+    # song and instrument from the HUD, read on a few frames while notes are being played
+    ts = sorted(e.time for e in events)
+    info = read_song_info(a.chart, [ts[int(q * (len(ts) - 1))] for q in (0.2, 0.35, 0.5, 0.65, 0.8)])
+    if info:
+        print(f"Song: {label(info)}")
+    video = os.path.basename(a.chart)
+    name = (a.name or (info and slug(info["title"]) and f"{slug(info['title'])}_{slug(info['instrument'])}")
+            or slug(os.path.splitext(video)[0]) or "song")
+    out = os.path.join(a.out_dir, name)
+    os.makedirs(out, exist_ok=True)
+    plan = os.path.join(out, "plan.txt")
+    if os.path.isfile(plan):                              # another recording of the same song?
+        with open(plan, encoding="utf-8") as f:
+            first = f.readline().rstrip("\n")
+        if first != video and not first.endswith(f"[{video}]"):
+            print(f"WARNING: songs/{name}/ held the plan from another recording ({first}); it is replaced now. "
+                  f"Use --name to keep both.")
     # round trip through MIDI: the optimizer sees exactly what `python3 -m festival_od chart.mid` would
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
@@ -108,14 +122,19 @@ def run_song(a):
         write_midi(chart, mid, "PART GUITAR", "expert")
         chart = load_chart(mid, track="PART GUITAR")
     rules = Rules.load(a.rules)
+    warnings = list(getattr(extracted, "warnings", []))
+    if info and info["instrument"] in ("Lead", "Drums"):
+        rules.max_multiplier = 4
+        warnings.append(f"NOTE: {info['instrument']}: multiplier up to 4x; the point values were calibrated on Tap "
+                        f"Vocals and are not verified for this instrument.")
     res = Optimizer(chart, rules, a.horizon).solve()
-    warnings = getattr(extracted, "warnings", [])
     lines = report(chart, res)
     print("\n" + "\n".join(lines + [""] * bool(warnings) + warnings))
     summary = lines[:lines.index("")]                     # notes, phrases, scores (the activations are in the overlay)
-    with open(os.path.join(out, "plan.txt"), "w", encoding="utf-8") as f:
-        f.write("\n".join([os.path.basename(a.chart)] + summary + [""] * bool(warnings) + warnings) + "\n")
-    write_overlay(os.path.join(out, "overlay.json"), chart, rules, res, a.horizon)
+    head = f"{label(info)}   [{video}]" if info else video
+    with open(plan, "w", encoding="utf-8") as f:
+        f.write("\n".join([head] + summary + [""] * bool(warnings) + warnings) + "\n")
+    write_overlay(os.path.join(out, "overlay.json"), chart, rules, res, a.horizon, info)
     if a.debug:
         from .video.debug import dump_events, phrase_image
         dump_events(events, cfg, os.path.join(out, "events.csv"))
@@ -131,7 +150,7 @@ def run_song(a):
     return 0
 
 
-def write_overlay(path, chart, rules, res, horizon=None):
+def write_overlay(path, chart, rules, res, horizon=None, info=None):
     """Times in seconds from the FIRST NOTE. For every activation the interval of start times that give
     the same gain (the overlay aims at its middle, so a reaction error does not cost notes)."""
     import json
@@ -162,7 +181,7 @@ def write_overlay(path, chart, rules, res, horizon=None):
                          spb=round(chart.seconds_at(beats[nxt] if nxt < len(beats) else x.start)
                                    - chart.seconds_at((beats[nxt] if nxt < len(beats) else x.start) - 1.0), 5)))
     data = dict(notes=[[sec(n.beat), list(n.lanes)] for n in chart.notes], activations=acts,
-                score_base=round(res.base_score), score_optimal=round(res.optimal_score))
+                score_base=round(res.base_score), score_optimal=round(res.optimal_score), **(info or {}))
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f)
 

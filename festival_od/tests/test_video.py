@@ -152,6 +152,16 @@ class VideoExtraction(unittest.TestCase):
         self.assertFalse(phrase_bar(t, bar, 18.0)[2])            # phrase 2 at 18 s: bar stays at 25 % = lost
         self.assertIsNone(phrase_bar(t, bar, 28.0)[2])           # full bar: cannot check
 
+    def test_hud_instrument_and_folder_name(self):
+        from festival_od.video.hud import instrument_of, slug
+        self.assertEqual(instrument_of("TAP VOCALS SCORE 13,485"), "Tap Vocals")
+        self.assertEqual(instrument_of("bass score"), "Bass")
+        self.assertEqual(instrument_of("LEAD SCORE"), "Lead")
+        self.assertEqual(instrument_of("DRUMS SCORE"), "Drums")
+        self.assertIsNone(instrument_of("13,485"))
+        self.assertEqual(slug("Die With A Smile") + "_" + slug("Tap Vocals"), "die_with_a_smile_tap_vocals")
+        self.assertEqual(slug("Lady Gaga, Bruno Mars"), "lady_gaga_bruno_mars")
+
     def test_fit_beat_grid_with_missing_and_spurious_lines(self):
         from festival_od.video.signals import fit_beat_grid
         rnd = np.random.default_rng(3)

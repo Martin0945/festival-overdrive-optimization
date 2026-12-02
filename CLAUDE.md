@@ -21,9 +21,9 @@ For a Fortnite Festival song, find exactly where to activate Overdrive (double p
   command. With a `.mid`/`.chart` it only optimizes (`--track`, `--list-tracks`, `--overlay out.json`).
 - `config.json` – game rules (see below).
 - `video/` – extraction: `extract.py` (video → Chart, shared by both CLIs), `signals.py` (detection, chart building),
-  `capture.py` (OpenCV), `midiwriter.py`, `debug.py` (signal plot, events CSV, phrase time image), `calibrate.py` (fit of points per note/hold), `__main__.py` (CLI), `video_config.json`.
-- `tests/test_all.py` (7 tests incl. DP vs. brute force) and `tests/test_video.py` (16 tests, synthetic video):
-  `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (23 tests, all pass).
+  `capture.py` (OpenCV), `midiwriter.py`, `debug.py` (signal plot, events CSV, phrase time image), `calibrate.py` (fit of points per note/hold), `hud.py` + `ocr.ps1` (artist, title, instrument via Windows OCR), `__main__.py` (CLI), `video_config.json`.
+- `tests/test_all.py` (7 tests incl. DP vs. brute force) and `tests/test_video.py` (17 tests, synthetic video):
+  `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (24 tests, all pass).
 - `overlay.ps1` – Windows overlay (see below).
 
 ## Game rules – VERIFIED by the user (in-game measurements, Tap Vocals)
@@ -100,6 +100,17 @@ Pause: the image under the menu is FROZEN while the song keeps running, so notes
 within 1 s is reported as a warning (re-record). Live mode (later) will need to tell a break from the end while
 playing: the HUD timeline bottom left shows the remaining play sections as thick dark blocks.
 Without `ring_x` in the config (synthetic tests) the whole video is analysed.
+
+## Song name from the HUD (v0.4, `video/hud.py`)
+Windows built-in OCR (`ocr.ps1`, Windows.Media.Ocr via WinRT from PowerShell 5.1, called from WSL with `wslpath -w`).
+Lines cropped separately at 1920x1080: artist y 700–728, title y 728–762 (x 20–560), instrument y 995–1035 (x 20–260,
+"TAP VOCALS SCORE"). Artist/title: keep only white pixels (min channel > 150, spread < 60) as black on white, x3,
+padded – on the raw colour crop the animated background made OCR drop the "4" of "4 Raws" on half the frames.
+Instrument: colour crop x2 on black; mapped by keyword VOCAL/BASS/LEAD/DRUM → Tap Vocals/Bass/Lead/Drums. Five frames
+at 20–80 % of the notes, majority vote; crops go to a temp folder next to the video (must be visible to Windows).
+Folder = `slug(title)_slug(instrument)`; `--name` overrides; no OCR / unreadable → video file name. Lead/Drums set
+max_multiplier 4 and add a note. overlay.json gets artist/title/instrument; plan.txt starts with them.
+Verified on all 5 recordings (all Tap Vocals; other instruments not seen yet).
 
 ## Lost phrases (Overdrive bar)
 `od_fill` measures the Overdrive bar under the hit line (rows y 903/905, x 630–1303, orange pixels; 25 % per phrase,
