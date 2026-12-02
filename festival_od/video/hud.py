@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import tempfile
 from collections import Counter
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 INSTRUMENTS = [("VOCAL", "Tap Vocals"), ("BASS", "Bass"), ("LEAD", "Lead"), ("DRUM", "Drums")]
 # (y0, y1, x0, x1) at 1920x1080
@@ -67,56 +67,232 @@ def run_ocr(images: Sequence[str]) -> Optional[List[List[str]]]:
     return blocks if len(blocks) == len(images) else None
 
 
-def read_song_info(video: str, times: Sequence[float], log: Callable[[str], None] = print) -> Optional[Dict[str, str]]:
-    """OCR the HUD on frames at `times` (video seconds, during play). -> dict(artist, title, instrument) or None."""
+def ocr_images(video: str, images) -> Tuple[Optional[List[List[str]]], str]:
+    """OCR images (numpy) via a temp folder next to the video (visible to Windows). -> (lines per image, "") or
+    (None, reason)."""
+    import cv2
+    try:
+        tmp = tempfile.mkdtemp(prefix=".ocr_", dir=os.path.dirname(os.path.abspath(video)))
+    except OSError as err:
+        return None, f"cannot write the OCR crops next to the video ({err})"
+    try:
+        paths = []
+        for i, img in enumerate(images):
+            paths.append(os.path.join(tmp, f"{i}.png"))
+            cv2.imwrite(paths[-1], img)
+        res = run_ocr(paths)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return (res, "") if res is not None else (None, "Windows OCR is not available")
+
+
+def text_mask(crop):
+    """White HUD text over a moving background -> float mask (1 = text)."""
+    import numpy as np
+    g = crop.astype(int)
+    lo, hi = g.min(axis=2), g.max(axis=2)
+    return ((lo > 150) & (hi - lo < 60)).astype(np.float32)
+
+
+def stitch(masks, fine=None, scale=1):
+    """Masks of one text line on consecutive frames -> one mask of the whole line.
+
+    A title too long for its box scrolls left and jumps back (marquee), so every frame shows a different part.
+    Every frame is placed where it matches the line built so far best (any offset, so a jump back is fine), and
+    the line is the per-pixel average. A static line just averages to itself. The offsets are found on `masks`;
+    `fine` (the same frames at `scale` x, smoother edges for OCR) are averaged instead when given.
+    None when no frame has text."""
+    import numpy as np
+    keep = [i for i, m in enumerate(masks) if m.any()]
+    if not keep:
+        return None
+    masks = [masks[i] for i in keep]
+    fine = [fine[i] for i in keep] if fine is not None else masks
+    k = scale if fine is not masks else 1
+    cols = np.flatnonzero(np.max([m.max(axis=0) for m in masks], axis=0))
+    moving = max(np.abs(m - masks[0]).mean() for m in masks) > 0.01
+    cut = 2 if moving else 0                                # columns at the box edge show clipped letters
+    L, R = cols[0] + cut, cols[-1] + 1 - cut
+    W = R - L
+    if W < 8:
+        return None
+    acc, cnt, origin = np.zeros((masks[0].shape[0], W)), np.zeros(W), 0
+    pos = {0: 0}                                            # frame -> column of its left edge in the line
+
+    def place(v, o):
+        nonlocal acc, cnt, origin
+        if o < 0:
+            acc, cnt, origin = np.pad(acc, ((0, 0), (-o, 0))), np.pad(cnt, (-o, 0)), origin - o
+            o = 0
+        if o + W > acc.shape[1]:
+            e = o + W - acc.shape[1]
+            acc, cnt = np.pad(acc, ((0, 0), (0, e))), np.pad(cnt, (0, e))
+        acc[:, o:o + W] += v
+        cnt[o:o + W] += 1
+        return o
+
+    def err(v, o):
+        a, b = max(o, 0), min(o + W, acc.shape[1])
+        c = cnt[a:b] > 0
+        if c.sum() < min(40, W):
+            return None
+        return float(np.abs(acc[:, a:b][:, c] / cnt[a:b][c] - v[:, a - o:b - o][:, c]).mean())
+
+    prev = place(masks[0][:, L:R], 0)
+    todo = list(range(1, len(masks)))
+    while todo:                       # a frame that overlaps too little yet (after a jump back) waits for a later pass
+        left = []
+        for i in todo:
+            v, best = masks[i][:, L:R], None
+            for rng in (range(prev - 30, prev + 31), range(-W + 1, acc.shape[1])):   # near the last place, else anywhere
+                for o in rng:
+                    e = err(v, o)
+                    if e is not None and (best is None or e < best[0]):
+                        best = (e, o)
+                if best and best[0] < 0.03:
+                    break
+            if best is None or best[0] > 0.15:
+                left.append(i)
+            else:
+                prev = place(v, best[1])                    # index in the (possibly left-padded) line
+                pos[i] = prev - origin
+        if len(left) == len(todo):
+            break
+        todo = left
+    lo = min(pos.values())
+    width = (max(pos.values()) - lo + W) * k
+    out, n = np.zeros((fine[0].shape[0], width)), np.zeros(width)
+    for i, p in pos.items():
+        x = (p - lo) * k
+        out[:, x:x + W * k] += fine[i][:, L * k:R * k]
+        n[x:x + W * k] += 1
+    return out / np.maximum(n, 1)
+
+
+def read_song_info(video: str, times: Sequence[float], log: Callable[[str], None] = print,
+                   window_s: float = 20.0) -> Optional[Dict[str, str]]:
+    """OCR the HUD. `times` = a few video seconds during play: the instrument is read on those frames, the artist
+    and title on a line stitched from `window_s` seconds of frames (5 per second) starting at two of them, so a
+    scrolling title is read whole. -> dict(artist, title, instrument) or None."""
     import cv2
     import numpy as np
     cap = cv2.VideoCapture(video)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 60.0
     frames = []
     for t in times:
         cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
         ok, f = cap.read()
         if ok and f.shape[0] >= 1080 and f.shape[1] >= 1920:
             frames.append(f)
-    cap.release()
     if not frames:
+        cap.release()
         return None
-    try:
-        tmp = tempfile.mkdtemp(prefix=".ocr_", dir=os.path.dirname(os.path.abspath(video)))   # visible to Windows
-    except OSError as err:
-        log(f"HUD text: cannot write the OCR crops next to the video ({err}); the folder is named after the video file")
-        return None
-    try:
-        paths, keys = [], []
-        for i, f in enumerate(frames):
-            for key, (y0, y1, x0, x1) in LINES.items():
-                if key == "instrument":        # purple text: colour crop on a black border
-                    img = cv2.resize(f[y0:y1, x0:x1], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-                    img = cv2.copyMakeBorder(img, 20, 20, 40, 40, cv2.BORDER_CONSTANT, value=(0, 0, 0))
-                else:                          # white text over a moving background: keep only white, x3
-                    g = cv2.resize(f[y0:y1, x0:x1], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC).astype(int)
-                    lo, hi = g.min(axis=2), g.max(axis=2)
-                    img = np.where((lo > 150) & (hi - lo < 60), 0, 255).astype(np.uint8)
-                    img = cv2.copyMakeBorder(img, 20, 20, 40, 40, cv2.BORDER_CONSTANT, value=255)
-                p = os.path.join(tmp, f"{i}_{key}.png")
-                cv2.imwrite(p, img)
-                paths.append(p)
-                keys.append(key)
-        res = run_ocr(paths)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    lines = {"artist": [], "title": []}
+    step = max(1, round(fps / 5))
+    for t in sorted(times)[len(times) // 4::max(1, len(times) // 2)][:2]:
+        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
+        ms = {k: [] for k in lines}
+        hi = {k: [] for k in lines}
+        for i in range(int(window_s * fps)):
+            ok, f = cap.read()
+            if not ok:
+                break
+            if i % step == 0:
+                for k in lines:
+                    y0, y1, x0, x1 = LINES[k]
+                    ms[k].append(text_mask(f[y0:y1, x0:x1]))
+                    hi[k].append(text_mask(cv2.resize(f[y0:y1, x0:x1], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)))
+        for k in lines:
+            pano = stitch(ms[k], hi[k], 3)
+            if pano is not None:
+                lines[k].append(pano)
+    cap.release()
+    images, keys = [], []
+    y0, y1, x0, x1 = LINES["instrument"]
+    for f in frames:                           # purple text: colour crop on a black border
+        img = cv2.resize(f[y0:y1, x0:x1], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        images.append(cv2.copyMakeBorder(img, 20, 20, 40, 40, cv2.BORDER_CONSTANT, value=(0, 0, 0)))
+        keys.append("instrument")
+    for key, panos in lines.items():           # stitched white text (already x3) as black on white
+        for pano in panos:
+            img = np.where(pano > 0.5, 0, 255).astype(np.uint8)
+            images.append(cv2.copyMakeBorder(img, 20, 20, 90, 90, cv2.BORDER_CONSTANT, value=255))  # 40 lost the "4" of "4 Raws"
+            keys.append(key)
+    res, why = ocr_images(video, images)
     if res is None:
-        log("HUD text: Windows OCR is not available, the folder is named after the video file")
+        log(f"HUD text: {why}; the folder is named after the video file")
         return None
     votes = {k: Counter() for k in LINES}
-    for key, lines in zip(keys, res):
-        text = " ".join(lines).strip()
+    for key, lines_ in zip(keys, res):
+        text = " ".join(lines_).strip()
         if key == "instrument":
             text = instrument_of(text) or ""
         if text:
             votes[key][text] += 1
-    info = {k: (v.most_common(1)[0][0] if v else "") for k, v in votes.items()}
+    # most frequent reading; on a tie the longer one (a stitch that missed part of a scrolling line is shorter)
+    info = {k: (max(v.items(), key=lambda kv: (kv[1], len(kv[0])))[0] if v else "") for k, v in votes.items()}
     if not info["title"] or not info["instrument"]:
         log(f"HUD text not recognised (read: {info}); the folder is named after the video file")
         return None
     return info
+
+
+# results screen after the song: the STATS panel ("Total notes 339", "Perfect notes 180 (53%)", ...), 1920x1080
+STATS = (480, 840, 560, 880)                                   # (y0, y1, x0, x1) of the whole panel
+STAT_ROWS = {"total": 545, "perfect": 582, "good": 619}        # row centre y; the value cell is x 738-878
+# (the "0 (0%)" of Missed notes is not read by the OCR: missed = total - perfect - good)
+
+
+def _white_on_black(crop, scale):
+    import cv2
+    import numpy as np
+    m = text_mask(cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC))
+    return cv2.copyMakeBorder(np.where(m > 0, 0, 255).astype(np.uint8), 30, 30, 90, 90, cv2.BORDER_CONSTANT, value=255)
+
+
+def first_int(text: str) -> Optional[int]:
+    m = re.match(r"\D*?(\d[\d,.]*)", text)
+    return int(re.sub(r"\D", "", m.group(1))) if m else None
+
+
+def read_results(video: str, start_s: float, max_s: float = 120.0) -> Tuple[Optional[Dict[str, int]], str]:
+    """Look for the STATS panel of the results screen at 1 s steps from `start_s` (the end of the song) for up to
+    `max_s`. -> (dict(total, perfect, good, missed), "") or (None, reason)."""
+    import cv2
+    cap = cv2.VideoCapture(video)
+    end = cap.get(cv2.CAP_PROP_FRAME_COUNT) / (cap.get(cv2.CAP_PROP_FPS) or 60.0)
+    frames, t = [], start_s
+    while t < min(end, start_s + max_s):
+        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
+        ok, f = cap.read()
+        if not ok:
+            break
+        if f.shape[0] >= 1080 and f.shape[1] >= 1920:
+            frames.append(f)
+        t += 1.0
+    cap.release()
+    if not frames:
+        return None, "the recording ends with the song"
+    y0, y1, x0, x1 = STATS
+    res, why = ocr_images(video, [_white_on_black(f[y0:y1, x0:x1], 2) for f in frames])
+    if res is None:
+        return None, why
+    shown = [f for f, lines in zip(frames, res) if "total notes" in " ".join(lines).lower()]
+    if not shown:
+        return None, "the results screen with its STATS panel is not in the recording"
+    shown = shown[-3:]                                           # the panel is static; a few frames for a vote
+    cells = [_white_on_black(f[y - 17:y + 17, 738:878], 3) for f in shown for y in STAT_ROWS.values()]
+    res, why = ocr_images(video, cells)
+    if res is None:
+        return None, why
+    votes = {k: Counter() for k in STAT_ROWS}
+    for i, lines in enumerate(res):
+        n = first_int(" ".join(lines))
+        if n is not None:
+            votes[list(STAT_ROWS)[i % len(STAT_ROWS)]][n] += 1
+    out = {k: v.most_common(1)[0][0] for k, v in votes.items() if v}
+    if "total" not in out:
+        return None, "the STATS panel was found but its note count could not be read"
+    if "perfect" in out and "good" in out:
+        out["missed"] = out["total"] - out["perfect"] - out["good"]
+    return out, ""

@@ -29,8 +29,9 @@ Built as a fun side project using Claude Code.
    It reads the artist, title and instrument from the HUD (Windows built-in OCR), extracts the chart, finds the best
    activations and saves into `songs/TITLE_INSTRUMENT/` (e.g. `songs/beanie_tap_vocals/`): `overlay.json` (for the
    overlay) and `plan.txt` (notes, phrases and scores; the activations are printed). The video file name does not
-   matter (without OCR, e.g. outside Windows, the folder is named after it). Compare the printed number of notes,
-   chords and phrases with the game. Lead and drums use a 4x multiplier (their point values are not verified). Options: `--timesig 3/4` (measure numbers only), `--bpm 120` (instead of the automatic
+   matter (without OCR, e.g. outside Windows, the folder is named after it). If the recording continues to the
+   results screen and you open the details (STATS panel with "Total notes"), the note count is checked
+   automatically; otherwise compare the printed number of notes, chords and phrases with the game. Lead and drums use a 4x multiplier (their point values are not verified). Options: `--timesig 3/4` (measure numbers only), `--bpm 120` (instead of the automatic
    tempo), `--name`, `--debug`.
 3. Start the overlay with the shared launcher and the song name (the exact command is printed at the end of step 2):
    ```bash

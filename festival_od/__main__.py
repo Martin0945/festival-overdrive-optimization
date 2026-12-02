@@ -89,7 +89,7 @@ def run_song(a):
     if not os.path.isfile(a.chart):
         print(f"Video not found: {a.chart}", file=sys.stderr)
         return 1
-    from .video.hud import label, read_song_info, slug
+    from .video.hud import label, read_results, read_song_info, slug
     cfg = VideoConfig.load(a.config)
     num, den = (int(x) for x in a.timesig.split("/"))
     try:
@@ -129,8 +129,25 @@ def run_song(a):
                         f"Vocals and are not verified for this instrument.")
     res = Optimizer(chart, rules, a.horizon).solve()
     lines = report(chart, res)
-    print("\n" + "\n".join(lines + [""] * bool(warnings) + warnings))
-    summary = lines[:lines.index("")]                     # notes, phrases, scores (the activations are in the overlay)
+    k = lines.index("")
+    summary = lines[:k]                                   # notes, phrases, scores (the activations are in the overlay)
+    # optional check: the note count on the results screen after the song, if the recording shows it
+    span = (getattr(extracted, "song_states", None) or {}).get("song")
+    stats, why = read_results(a.chart, (span[1] if span else max(e.time for e in events)) + 1.0)
+    n_notes = sum(max(1, len(n.lanes)) for n in chart.notes)
+    if stats:
+        check = f"Results screen: {stats['total']} notes" + (
+            f" ({stats['perfect']} Perfect / {stats['good']} Good / {stats['missed']} missed)" if "missed" in stats else "")
+        if stats["total"] == n_notes:
+            summary.append(check + " - matches the chart")
+        else:
+            summary.append(check)
+            warnings.append(f"WARNING: the results screen shows {stats['total']} notes, the chart has {n_notes} "
+                            f"({n_notes - stats['total']:+d}): "
+                            + ("notes were not detected." if n_notes < stats["total"] else "extra notes were detected."))
+    else:
+        summary.append(f"Note count not checked: {why}.")
+    print("\n" + "\n".join(summary + lines[k:] + [""] * bool(warnings) + warnings))
     head = f"{label(info)}   [{video}]" if info else video
     with open(plan, "w", encoding="utf-8") as f:
         f.write("\n".join([head] + summary + [""] * bool(warnings) + warnings) + "\n")

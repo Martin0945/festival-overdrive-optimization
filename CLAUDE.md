@@ -22,8 +22,8 @@ For a Fortnite Festival song, find exactly where to activate Overdrive (double p
 - `config.json` – game rules (see below).
 - `video/` – extraction: `extract.py` (video → Chart, shared by both CLIs), `signals.py` (detection, chart building),
   `capture.py` (OpenCV), `midiwriter.py`, `debug.py` (signal plot, events CSV, phrase time image), `calibrate.py` (fit of points per note/hold), `hud.py` + `ocr.ps1` (artist, title, instrument via Windows OCR), `__main__.py` (CLI), `video_config.json`.
-- `tests/test_all.py` (7 tests incl. DP vs. brute force) and `tests/test_video.py` (17 tests, synthetic video):
-  `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (24 tests, all pass).
+- `tests/test_all.py` (7 tests incl. DP vs. brute force) and `tests/test_video.py` (18 tests, synthetic video):
+  `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (25 tests, all pass).
 - `overlay.ps1` – Windows overlay (see below).
 
 ## Game rules – VERIFIED by the user (in-game measurements, Tap Vocals)
@@ -104,13 +104,28 @@ Without `ring_x` in the config (synthetic tests) the whole video is analysed.
 ## Song name from the HUD (v0.4, `video/hud.py`)
 Windows built-in OCR (`ocr.ps1`, Windows.Media.Ocr via WinRT from PowerShell 5.1, called from WSL with `wslpath -w`).
 Lines cropped separately at 1920x1080: artist y 700–728, title y 728–762 (x 20–560), instrument y 995–1035 (x 20–260,
-"TAP VOCALS SCORE"). Artist/title: keep only white pixels (min channel > 150, spread < 60) as black on white, x3,
-padded – on the raw colour crop the animated background made OCR drop the "4" of "4 Raws" on half the frames.
+"TAP VOCALS SCORE"). Artist/title: keep only white pixels (min channel > 150, spread < 60) as black on white – on
+the raw colour crop the animated background made OCR drop the "4" of "4 Raws". A title too long for its box
+**scrolls** (marquee: ~10 s cycle, pause at both ends, jump back; seen on Sunflower – Spider-Man: Into the
+Spider-Verse, Lead), so artist and title are stitched (`stitch`): 20 s of frames at 5 fps from two starting points,
+each frame placed at the offset where it matches the line built so far (1x masks, frames that overlap too little wait
+for a later pass), composed from x3 cubic-upscaled masks and padded 90 px left/right (40 px lost the "4"). Two
+readings, most frequent wins, on a tie the longer. ~20 s per video.
 Instrument: colour crop x2 on black; mapped by keyword VOCAL/BASS/LEAD/DRUM → Tap Vocals/Bass/Lead/Drums. Five frames
 at 20–80 % of the notes, majority vote; crops go to a temp folder next to the video (must be visible to Windows).
+ocr.ps1 prints UTF-8 (diacritics).
 Folder = `slug(title)_slug(instrument)`; `--name` overrides; no OCR / unreadable → video file name. Lead/Drums set
 max_multiplier 4 and add a note. overlay.json gets artist/title/instrument; plan.txt starts with them.
-Verified on all 5 recordings (all Tap Vocals; other instruments not seen yet).
+A plan from another recording in the same folder is replaced with a warning. Verified on all 6 recordings: 5 Tap
+Vocals and `data/noname_song_lead.mp4` (Post Malone w/ Swae Lee – Sunflower, Lead; Bass/Drums not seen yet).
+
+## Note count from the results screen (optional, `read_results` in hud.py)
+After the song (1 s steps from the end of the last highway run, up to 120 s) the STATS panel (x 560–880, y 480–840,
+shown when the player opens the details) is found by OCR of the whole panel ("Total notes"). Read as a whole the
+rows come out in the wrong order, so the value cells (x 738–878, rows y 545 Total / 582 Perfect / 619 Good, ±17 px,
+white-text mask x3) are OCR'd separately on the last 3 panel frames and voted. "0 (0%)" of Missed is not read by
+the OCR, so missed = total − perfect − good. Total ≠ chart note count → WARNING in plan.txt; no panel → "Note
+count not checked: <reason>". Verified: Sunflower Lead 339 = 339 (180/159/0), Basket Case 226 vs 225 (warning).
 
 ## Lost phrases (Overdrive bar)
 `od_fill` measures the Overdrive bar under the hit line (rows y 903/905, x 630–1303, orange pixels; 25 % per phrase,

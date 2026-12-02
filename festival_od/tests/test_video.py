@@ -161,6 +161,29 @@ class VideoExtraction(unittest.TestCase):
         self.assertIsNone(instrument_of("13,485"))
         self.assertEqual(slug("Die With A Smile") + "_" + slug("Tap Vocals"), "die_with_a_smile_tap_vocals")
         self.assertEqual(slug("Lady Gaga, Bruno Mars"), "lady_gaga_bruno_mars")
+        from festival_od.video.hud import first_int
+        self.assertEqual(first_int("180 (53%)"), 180)             # results screen cells
+        self.assertEqual(first_int("1,234"), 1234)
+        self.assertIsNone(first_int(""))
+
+    def test_hud_stitches_a_scrolling_title(self):
+        from festival_od.video.hud import stitch
+        rnd = np.random.default_rng(5)
+        line = (rnd.random((12, 300)) < 0.3).astype(np.float32)      # the whole title, wider than its box
+        box = 120
+        shifts = list(range(90, 181, 6)) + [180] * 3 + [0] * 3 + list(range(0, 90, 6))   # starts mid-scroll
+        masks = []
+        for s in shifts:
+            m = np.zeros((12, 160), np.float32)
+            m[:, 20:20 + box] = line[:, s:s + box]
+            masks.append(m)
+        pano = stitch(masks)
+        self.assertEqual(pano.shape[1], 300 - 4)                     # 2 clipped columns dropped at each edge
+        np.testing.assert_array_equal(pano > 0.5, line[:, 2:298] > 0.5)
+        up = lambda m: np.repeat(np.repeat(m, 3, axis=0), 3, axis=1)   # offsets found at 1x, composed at 3x
+        np.testing.assert_array_equal(stitch(masks, [up(m) for m in masks], 3) > 0.5, up(line[:, 2:298]) > 0.5)
+        static = stitch([masks[0]] * 5)
+        np.testing.assert_array_equal(static > 0.5, line[:, 90:90 + box] > 0.5)
 
     def test_fit_beat_grid_with_missing_and_spurious_lines(self):
         from festival_od.video.signals import fit_beat_grid
