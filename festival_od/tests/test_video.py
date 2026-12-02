@@ -107,6 +107,42 @@ class VideoExtraction(unittest.TestCase):
         self.assertAlmostEqual(rise, 1.0, delta=0.02)
         self.assertAlmostEqual(fall, 1.5, delta=0.03)
 
+    def test_pulse_does_not_span_cut_out_frames(self):
+        from festival_od.video.signals import detect_pulses
+        t = np.arange(0, 4, 1 / 60)
+        keep = (t < 1.5) | (t >= 2.5)                            # 1.5-2.5 s cut out (break / pause)
+        t = t[keep]
+        s = np.where((t >= 1.2) & (t < 2.8), 100.0, 0.0)         # high on both sides of the gap
+        ps = detect_pulses(t, s, 50.0, 20.0, 0.03, 0.4)
+        self.assertEqual(len(ps), 2)
+        self.assertLess(ps[0][1], 1.51)
+        self.assertGreaterEqual(ps[1][0], 2.5)
+
+    def test_song_states_breaks_pauses_and_lobby(self):
+        from festival_od.video.signals import song_states
+        cfg = VideoConfig(ring_x=[1, 2, 3, 4, 5], ring_hue=[0] * 5)
+        t = np.arange(0, 60, 1 / 60)
+        rings = np.zeros(len(t), int)
+        pause = np.zeros(len(t), int)
+        rings[(t >= 10) & (t < 30)] = 5                          # play
+        rings[(t >= 36) & (t < 50)] = 5                          # play after a break
+        rings[(t >= 20) & (t < 20.1)] = 3                        # a hit flash hides two rings for a moment
+        rings[(t >= 4) & (t < 4.5)] = 5                          # lobby flash, too short
+        rings[(t >= 25) & (t < 26)] = 0
+        pause[(t >= 25) & (t < 26)] = 1                          # player pause
+        st = song_states(t, np.stack([rings, pause], axis=1), cfg)
+        self.assertAlmostEqual(st["song"][0], 10, delta=0.05)
+        self.assertAlmostEqual(st["song"][1], 50, delta=0.05)
+        self.assertEqual(len(st["breaks"]), 1)
+        self.assertAlmostEqual(st["breaks"][0][0], 30, delta=0.05)
+        self.assertEqual(len(st["pauses"]), 1)
+        self.assertAlmostEqual(st["pauses"][0][0], 25, delta=0.05)
+        play = st["play"]
+        self.assertTrue(play[np.searchsorted(t, 20.05)])         # flash did not cut the song
+        self.assertFalse(play[np.searchsorted(t, 25.5)])         # pause frames are not analysed
+        self.assertFalse(play[np.searchsorted(t, 33)])           # break
+        self.assertFalse(play[np.searchsorted(t, 4.2)])          # lobby
+
     def test_fit_beat_grid_with_missing_and_spurious_lines(self):
         from festival_od.video.signals import fit_beat_grid
         rnd = np.random.default_rng(3)
@@ -235,7 +271,7 @@ class VideoExtraction(unittest.TestCase):
                 vw.write(render(t))
             vw.release()
             cfg = VideoConfig(scan_y=SCAN_Y, lanes=LANES)
-            times, colors, wide = read_colors(vp, cfg, progress=False)
+            times, colors, wide, _ = read_colors(vp, cfg, progress=False)
             events, _ = detect_events(times, colors, cfg, wide)
             self.check(build_chart(events, [(0.0, 120.0)], (4, 4), cfg))
             png = os.path.join(d, "g.png")

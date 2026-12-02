@@ -18,7 +18,9 @@ Built as a fun side project using Claude Code.
 - Overlay: Windows PowerShell 5.1 (ships with Windows). The game must run in *Windowed Fullscreen* mode.
 
 ## A new song
-1. Record a run of the song (1920×1080, 60 fps, solo, **do not activate Overdrive**). Complete every phrase.
+1. Record a run of the song (1920×1080, 60 fps, solo, **do not activate Overdrive**). Complete every phrase and
+   do not pause (the song keeps running under the pause menu). No trimming needed: the lobby, breaks and the
+   results screen are recognised and left out.
 2. Run everything with one command (from the repository root):
    ```bash
    python3 -m festival_od data/beanie.mp4

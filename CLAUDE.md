@@ -22,8 +22,8 @@ For a Fortnite Festival song, find exactly where to activate Overdrive (double p
 - `config.json` – game rules (see below).
 - `video/` – extraction: `extract.py` (video → Chart, shared by both CLIs), `signals.py` (detection, chart building),
   `capture.py` (OpenCV), `midiwriter.py`, `debug.py` (signal plot, events CSV, phrase time image), `calibrate.py` (fit of points per note/hold), `__main__.py` (CLI), `video_config.json`.
-- `tests/test_all.py` (7 tests incl. DP vs. brute force) and `tests/test_video.py` (13 tests, synthetic video):
-  `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (20 tests, all pass).
+- `tests/test_all.py` (7 tests incl. DP vs. brute force) and `tests/test_video.py` (15 tests, synthetic video):
+  `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (22 tests, all pass).
 - `overlay.ps1` – Windows overlay (see below).
 
 ## Game rules – VERIFIED by the user (in-game measurements, Tap Vocals)
@@ -66,6 +66,17 @@ For lead/drums set max_multiplier to 4 (their point values are not verified).
   count not confirmed in game yet). On 4 Raws the animated background shows through the outer lanes (noise ~16.5 vs ~1),
   which raised the threshold and lost green/orange notes – found again via overlay logs (same D/L presses in two runs
   with no note in the chart). A few dim notes (signal 65–70) may still be missing there.
+  Green Day – Basket Case (`data/basket_case.mp4`, UNTRIMMED: OBS window, lobby, two breaks, results screen; the
+  first recording with an Esc pause at 2:28 was replaced by a flawless one). 169.97 BPM, 7 phrases, game: 226 notes,
+  87 Perfect / 139 Good / 0 missed, HUD score 49,069 (the results card says 47,062 – unexplained). We detect 225:
+  the two **lift notes** (green, 0:57.5 and 2:41.2) are found, one note is still missing (not a grey lift, not a weak
+  pulse at threshold 50). Fit on 15 HUD samples of the flawless run: **32.91 per note, 24.91 per hold beat**, all
+  samples within 0.6 % except t=20 s. Holds match the calibration (24.70); notes are 4.6 % below 34.49. Hypothesis:
+  **Good scores less than Perfect** (this run 61 % Good; the earlier run with 64 % Good and one miss was also ~4 %
+  below the model). Then a flawless run WITH the planned Overdrive: 66,082 in game (133 Perfect / 93 Good, 226 notes)
+  vs predicted optimum 66,160 (−0.1 %), place 31 in the world. Good<Perfect does not explain both runs consistently
+  (it would predict about −2 % here), so it is NOT confirmed; the Perfect/Good ratio of the Die With A Smile
+  calibration run is unknown (no recording). config.json keeps 34.49.
 - Extraction:
   `python3 -m festival_od.video extract data/SONG.mp4 --config festival_od/video/video_config.json --bpm auto --timesig 3/4 --out SONG.mid --dump-events events_SONG.csv [--plot plot.png --plot-start 35 --plot-len 12]`
   Other commands: `frame` (frame with a pixel grid), `calibrate events.csv data/samples.csv --bpm 158.04`
@@ -77,6 +88,26 @@ For lead/drums set max_multiplier to 4 (their point values are not verified).
   notes in lane 3: one frame of white rim + darker body).
 - Per-song files live in `songs/SONG/` (git-ignored, game data). `songs/die_with_a_smile/` has only overlay.json,
   events.csv and logs (its video is gone, so no chart.mid). Videos in `data/` (git-ignored).
+
+## Song states (v0.3, `frame_state` / `song_states` in signals.py)
+Every frame: number of visible hit-line rings (5 saturated rings at y 870, x 700/822/967/1112/1255, OpenCV hues
+58/176/25/95/12; ≥4 = highway on screen) and the pause flag (Esc menu: uniform dark navy bar y 10–55 at the top plus the
+yellow-underlined "SONG MENU" tab at y 60–68). Highway runs shorter than 2 s are ignored (lobby flashes), dropouts
+under 0.25 s are closed (hit flashes), 0.3 s at every on/off edge is dropped (fades). Song = first to last highway run
+(the end needs no HUD: offline we see the whole video). Gaps without a pause = breaks (highway hidden, no notes).
+Only highway frames are analysed; `detect_pulses` never joins or interpolates across cut-out frames.
+Pause: the image under the menu is FROZEN while the song keeps running, so notes there cannot be seen; a pause with notes
+within 1 s is reported as a warning (re-record). Live mode (later) will need to tell a break from the end while
+playing: the HUD timeline bottom left shows the remaining play sections as thick dark blocks.
+Without `ring_x` in the config (synthetic tests) the whole video is analysed.
+
+## Lift notes (grey triangle)
+A lift (played by pressing or releasing the key, counts as a normal note) sits right behind a note in the same lane
+and crosses the scan line in the same pulse: coloured body, then GREY (raw channels nearly equal, e.g. 164/185/166).
+`_split_lifts` splits a pulse after ≥2 saturated frames (saturation > 0.3) followed by ≥2 grey frames
+(saturation < 0.18, brightness ≥ 120, signal ≥ hi). Brighter tints of the note colour (pink highlight 235/103/109,
+yellow hold beam 146/129/78, the lit beam of a held note) are not grey. The lift inherits the glow of the note in front.
+Not handled: a lift behind a glowing (white) note – both parts are pale. events.csv has a `lift` column.
 
 ## How detection works
 A thin strip of each lane above the hit line; colour change over time → pulses (sub-frame edge interpolation). A hold

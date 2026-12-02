@@ -6,7 +6,7 @@ from typing import Callable, Optional, Tuple
 
 import numpy as np
 
-from .signals import VideoConfig, detect_events, build_chart, detect_beat_lines, fit_beat_grid
+from .signals import VideoConfig, detect_events, build_chart, detect_beat_lines, fit_beat_grid, song_states
 
 
 def fmt_video_time(sec: float) -> str:
@@ -20,12 +20,22 @@ def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Opti
     """Returns (chart, events, stats, times, colors). Raises ValueError with a readable message on failure."""
     from .capture import read_colors
     log("Reading video ...")
-    times, colors, wide = read_colors(video, cfg, start, end)
+    times, colors, wide, state = read_colors(video, cfg, start, end)
     fps = 1.0 / max(1e-9, (times[-1] - times[0]) / (len(times) - 1))
     log(f"{len(times)} frames, {fps:.1f} fps")
     if fps < 50:
         log("WARNING: recorded below 50 fps. A note head is on the scan line for only ~0.06 s (1-2 frames at "
             "30 fps), so notes get missed or mistimed. Record at 60 fps.")
+    song = song_states(times, state, cfg)
+    if cfg.ring_x and song["segments"]:
+        log_states(song, log)
+        times, colors, wide = times[song["play"]], colors[song["play"]], wide[song["play"]]
+    elif cfg.ring_x:
+        log("WARNING: the highway (coloured rings at the hit line) was not found; analysing the whole video. "
+            "Check ring_y / ring_x in video_config.json, or trim the video to the song.")
+        song = None
+    else:
+        song = None
     grid = fit_beat_grid(detect_beat_lines(times, colors, cfg))
     events, stats = detect_events(times, colors, cfg, wide, grid)
     for st in stats:
@@ -59,4 +69,37 @@ def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Opti
     for i, ph in enumerate(getattr(chart, "phrase_info", []), 1):
         log(f"  phrase {i:2d}: video {fmt_video_time(ph['start_s'])} - {fmt_video_time(ph['end_s'])}  "
             f"({ph['notes']} glowing notes)")
+    chart.warnings = check_pauses(song, events, cfg, log) if song else []
+    chart.song_states = song
     return chart, events, stats, times, colors
+
+
+def log_states(st, log):
+    s0, s1 = st["song"]
+    log(f"Song on screen: video {fmt_video_time(s0)} - {fmt_video_time(s1)} (lobby, intro and results are ignored)")
+    for a, b in st["breaks"]:
+        log(f"  break in the song: {fmt_video_time(a)} - {fmt_video_time(b)} ({b - a:.1f} s, highway hidden)")
+    for a, b in st["pauses"]:
+        log(f"  player pause (Esc): {fmt_video_time(a)} - {fmt_video_time(b)} ({b - a:.1f} s)")
+
+
+def check_pauses(st, events, cfg, log, near_s: float = 1.0):
+    """The song keeps running under the pause menu, so notes there cannot be seen and the player cannot hit them
+    (a phrase there would be lost). A pause with no notes close to it is harmless. -> list of warnings."""
+    out = []
+    ts = np.array([e.time for e in events])
+    for a, b in st["pauses"]:
+        before = ts[ts < a]
+        after = ts[ts > b]
+        gap_b = a - before[-1] if len(before) else 1e9
+        gap_a = after[0] - b if len(after) else 1e9
+        if min(gap_b, gap_a) < near_s:
+            msg = (f"WARNING: player pause at {fmt_video_time(a)} ({b - a:.1f} s) with notes {gap_b:.1f} s before / "
+                   f"{gap_a:.1f} s after it. The song keeps running under the menu, so notes there may be missing "
+                   f"and a phrase may have been lost. Record the song again without pausing.")
+            out.append(msg)
+            log(msg)
+        else:
+            log(f"  pause at {fmt_video_time(a)}: no notes within {near_s:.0f} s ({gap_b:.1f} s before, "
+                f"{gap_a:.1f} s after) - OK")
+    return out

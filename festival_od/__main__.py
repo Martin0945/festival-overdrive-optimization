@@ -107,7 +107,7 @@ def run_song(a):
     chart = load_chart(mid, track="PART GUITAR")          # same chart as `python3 -m festival_od chart.mid`
     rules = Rules.load(a.rules)
     res = Optimizer(chart, rules, a.horizon).solve()
-    lines = report(chart, res)
+    lines = report(chart, res) + [""] * bool(getattr(extracted, "warnings", [])) + getattr(extracted, "warnings", [])
     print("\n" + "\n".join(lines))
     with open(os.path.join(out, "plan.txt"), "w", encoding="utf-8") as f:
         f.write(f"{os.path.basename(a.chart)}\n\n" + "\n".join(lines) + "\n")

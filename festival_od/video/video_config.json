@@ -44,5 +44,24 @@
   "min_peak_fraction": 0.0,
   "min_phrase_notes": 2,
   "merge_onset_s": 0.08,
-  "signal_mix": 0.5
+  "signal_mix": 0.5,
+  "ring_y": 870,
+  "ring_x": [
+    700,
+    822,
+    967,
+    1112,
+    1255
+  ],
+  "ring_hue": [
+    58,
+    176,
+    25,
+    95,
+    12
+  ],
+  "ring_half_width": 40,
+  "min_rings": 4,
+  "state_margin_s": 0.3,
+  "min_play_s": 2.0
 }

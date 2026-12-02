@@ -41,9 +41,10 @@ def plot_signals(times, colors, events, stats, cfg: VideoConfig, path: str,
 
 def dump_events(events, cfg: VideoConfig, path: str) -> None:
     with open(path, "w") as f:
-        f.write("time_s,lane,length_s,whiteness,glow,pulse_s,peak\n")
+        f.write("time_s,lane,length_s,whiteness,glow,pulse_s,peak,lift\n")
         for e in events:
-            f.write(f"{e.time:.3f},{e.lane},{e.length_s:.3f},{e.white:.2f},{int(e.white >= cfg.od_whiteness)},{e.fall - e.time:.3f},{e.peak:.0f}\n")
+            f.write(f"{e.time:.3f},{e.lane},{e.length_s:.3f},{e.white:.2f},{int(e.white >= cfg.od_whiteness)},"
+                    f"{e.fall - e.time:.3f},{e.peak:.0f},{int(e.lift)}\n")
 
 
 def phrase_image(video: str, cfg: VideoConfig, chart, events, path: str, margin_s: float = 1.2,

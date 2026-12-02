@@ -2,17 +2,17 @@
 
 Every version can be released on its own and verified with one or two runs in the game.
 
-## v0.2.0-beta – cleanup and simpler use *(done, waiting for the commit)*
+## v0.2.0-beta – cleanup and simpler use *(released)*
 - One command `python3 -m festival_od data/VIDEO.mp4` → chart, plan and overlay data in `songs/NAME/`
 - Shared launcher `sh overlay.sh NAME` / `.\overlay.cmd NAME` (no name = the newest song)
 - Debug files only with `--debug`, overlay key logs only with `-Log`
 - Overlay sync matches key presses by lane (fixes a 150 ms drift on dense songs)
 - More sensitive detection in noisy lanes (animated background showing through the outer lanes)
 
-## v0.3.0-beta – video without trimming
-- Detect the highway by the five coloured rings at the hit line
-- Four states: **playing / break in the song / player pause (Esc) / end**. Player pauses are cut out of the
-  timeline, fade-in/out frames are ignored
+## v0.3.0-beta – video without trimming *(in progress)*
+- *(done)* Detect the highway by the five coloured rings at the hit line
+- *(done)* Four states: **playing / break in the song / player pause (Esc) / end**. Lobby, breaks, pauses and fades
+  are left out; a pause close to notes gives a warning (the song keeps running under the menu)
 - Test a recording without playing: does a phrase lose its glow all at once? If so, catch that moment or measure
   the glow at the top of the highway, so phrases no longer have to be played perfectly
 - **Verify:** a recording with the lobby at both ends, a song with a break, one Esc pause
