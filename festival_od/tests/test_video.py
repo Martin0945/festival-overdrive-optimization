@@ -166,6 +166,9 @@ class VideoExtraction(unittest.TestCase):
         self.assertEqual(first_int("1,234"), 1234)
         self.assertIsNone(first_int(""))
         self.assertIsNone(first_int("l80 (53%)"))                  # a misread digit is rejected, not read as 80
+        self.assertEqual(first_int("286 (55%) |"), 286)            # panel edge read as '|'
+        self.assertEqual(first_int("230 (440/0)"), 230)            # '44%' misread
+        self.assertIsNone(first_int("2 86"))
 
     def test_hud_stitches_a_scrolling_title(self):
         from festival_od.video.hud import stitch
@@ -186,6 +189,54 @@ class VideoExtraction(unittest.TestCase):
         np.testing.assert_array_equal(stitch(masks, [up(m) for m in masks], 3) > 0.5, up(line[:, 2:298]) > 0.5)
         static = stitch([masks[0]] * 5)
         np.testing.assert_array_equal(static > 0.5, line[:, 90:90 + box] > 0.5)
+
+    def test_tempo_drift_warns_only_when_the_tempo_changes(self):
+        from festival_od.video.signals import fit_beat_grid, tempo_drift
+        rnd = np.random.default_rng(7)
+
+        def lines(bpm2):                       # 60 s at 120 BPM, then 60 s at bpm2; 70 % seen, jitter, 20 spurious
+            t = np.concatenate([np.arange(0, 60, 0.5), 60 + np.arange(0, 60, 60 / bpm2)])
+            t = t[rnd.random(len(t)) < 0.7]
+            return np.sort(np.concatenate([t + rnd.normal(0, 0.012, len(t)), rnd.uniform(0, 120, 20)]))
+        x = lines(120.0)
+        self.assertEqual(tempo_drift(x, fit_beat_grid(x)), [])
+        x = lines(125.0)                       # +4 % in the second half
+        d = tempo_drift(x, fit_beat_grid(x))
+        self.assertTrue(d)
+        self.assertTrue(all(a > 40 for a, b, bpm, off in d))
+        self.assertTrue(any(abs(bpm - 125) < 1 for a, b, bpm, off in d))
+
+    def test_tinted_lifts_are_split_off(self):
+        from festival_od.video.signals import VideoConfig, _split_lifts
+        cfg = VideoConfig()
+        blue, pale, white = (200, 120, 10), (200, 175, 150), (230, 230, 225)    # raw colours (B, G, R)
+
+        def run(seq):                          # one lane; seq = colours per frame, None = dark gap
+            n = len(seq) + 4
+            t = np.arange(n) / 60.0
+            colors = np.full((n, 1, 3), 30.0)
+            s = np.zeros((n, 1))
+            for i, c in enumerate(seq, 2):
+                if c is not None:
+                    colors[i, 0] = c
+                    s[i, 0] = 150.0
+            on = [i for i, c in enumerate(seq, 2) if c is not None]
+            parts, cur = [], [on[0]]           # contiguous runs of lit frames = pulses merged into one item
+            for i in on[1:]:
+                if i == cur[-1] + 1:
+                    cur.append(i)
+                else:
+                    parts.append(cur)
+                    cur = [i]
+            parts.append(cur)
+            parts = [(t[p[0]], t[p[-1]] + 1 / 60, p[0], p[-1] + 1) for p in parts]
+            raw = [(parts[0][0], parts[-1][1], 0, parts[0][2], parts[-1][3], 70.0, 150.0, parts)]
+            return _split_lifts(raw, t, s, colors, cfg)
+        self.assertEqual(len(run([blue] * 4 + [pale] * 4)), 2)                 # tinted triangle glued to the note
+        self.assertEqual(len(run([blue] * 4 + [None] * 2 + [pale] * 3)), 2)    # ... or behind a dark gap
+        self.assertEqual(len(run([white] * 4 + [None] * 2 + [white] * 3)), 1)  # glowing note split by a glint
+        self.assertEqual(len(run([blue] * 4 + [pale] * 20)), 1)                # long pale tail = hold beam
+        self.assertEqual(len(run([pale] + [blue] * 5)), 1)                     # pale rim, then the body
 
     def test_fit_beat_grid_with_missing_and_spurious_lines(self):
         from festival_od.video.signals import fit_beat_grid

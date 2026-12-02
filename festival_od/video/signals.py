@@ -36,7 +36,7 @@ class VideoConfig:
     min_phrase_notes: int = 2         # fewer glowing notes in a row are not a phrase (false detections)
     beat_line_min: float = 8.0        # minimum strength of a beat line (for tempo estimation)
     sustain_min_s: float = 0.15       # holds shorter than this are treated as taps
-    chord_tol_s: float = 0.03         # onsets closer than this (any lane) form one chord
+    chord_tol_s: float = 0.03         # onsets closer than this (different lanes) form one chord
     signal_mix: float = 0.0           # 0 = mean |colour change| over R,G,B; 1 = max over channels (helps saturated notes)
     merge_onset_s: float = 0.08       # pulses in the SAME lane starting closer than this are one note split in two
     od_whiteness: float = 0.6         # min/max channel ratio of a note colour above which it is glowing/white
@@ -49,6 +49,10 @@ class VideoConfig:
     lift_colour: float = 0.3          # ... after lift_frames frames more saturated than this (a coloured note)
     lift_bright: float = 120.0        # the grey part must be at least this bright (not the dark highway)
     lift_frames: int = 2
+    lift_gap_colour: float = 0.6      # a lift merged across a gap: the note before it at least this saturated ...
+    lift_gap_pale: float = 0.5        # ... and the triangle part paler than this (median saturation)
+    lift_gap_max_s: float = 0.12      # ... and short (a hold beam is long)
+    lift_tint: float = 0.35           # a lift glued to its note may be tinted instead of grey (blue lane): below this
     # song state (v0.3): the highway is on screen when the coloured rings at the hit line are visible.
     # Empty ring_x = off (the whole video is treated as playing).
     od_bar_rows: List[int] = field(default_factory=lambda: [903, 905])   # rows through the Overdrive bar
@@ -300,7 +304,7 @@ def detect_events(times: Sequence[float], colors: np.ndarray, cfg: VideoConfig,
     for item in raw:
         rise, fall, lane, k0, k1, hi, peak, parts = item[:8]
         if len(item) > 8:                                # lift: same glow as the note in front of it
-            onset = rise + cfg.offset_s
+            onset = rise + head / 2 + cfg.offset_s       # timed like a note head, the same as every note
             events.append(Event(onset, fall + cfg.offset_s, lane, last_white.get(lane, 0.0), 0.0, peak, True))
             continue
         # glow test on the head only, on the wide strip: the LEAST white frame above threshold.
@@ -325,6 +329,48 @@ def _saturation(c) -> float:
     return float((c.max() - c.min()) / c.max()) if c.max() > 0 else 0.0
 
 
+def _split_gap_lifts(raw, s, colors, cfg: VideoConfig):
+    """A lift a little behind its note (a dark gap between them) is a separate pulse, but closer than
+    merge_onset_s, so it got merged into the note. Such a triangle is pale and TINTED by the lane colour (pink over
+    red, sat. 0.2-0.5), not grey, so the grey test below misses it. Split a merged part off as a lift when it is
+    short, bright, as strong as a note and clearly paler (median saturation < lift_gap_pale) than the coloured
+    note before it (median >= lift_gap_colour). Glowing (white) notes split by a glint, the pale rim of a blue note
+    and the hold beam (long) stay merged. Seen on Misery Business (red 1:21.7, blue 1:49.5)."""
+    if cfg.lift_grey <= 0:
+        return raw
+
+    def lit(ps, lane):                                   # frames of these parts above the low threshold
+        return [k for _, _, a, b in ps for k in range(a, b) if s[k, lane] >= cfg.lo_threshold]
+
+    def median_sat(ks, lane):
+        return float(np.median([_saturation(colors[k, lane]) for k in ks])) if ks else 0.0
+
+    def item(ps, lane, hi, *tag):                        # a raw pulse tuple made of these parts
+        strength = float(max(s[k, lane] for _, _, a, b in ps for k in range(a, b)))
+        return (ps[0][0], max(q[1] for q in ps), lane, ps[0][2], max(q[3] for q in ps), hi, strength, ps) + tag
+
+    out = []
+    for it in raw:
+        lane, hi, parts = it[2], it[5], it[7]
+        cut = None
+        for j in range(1, len(parts)):
+            r0, f0, _, _ = parts[j]
+            if f0 - r0 > cfg.lift_gap_max_s:             # long: a hold beam, not a triangle
+                continue
+            ks = lit([parts[j]], lane)
+            if (ks and median_sat(lit(parts[:j], lane), lane) >= cfg.lift_gap_colour
+                    and median_sat(ks, lane) < cfg.lift_gap_pale
+                    and max(float(colors[k, lane].max()) for k in ks) >= cfg.lift_bright
+                    and max(s[k, lane] for k in ks) >= hi):
+                cut = j
+                break
+        if cut is None:
+            out.append(it)
+        else:
+            out += [item(parts[:cut], lane, hi), item(parts[cut:], lane, hi, "lift")]
+    return out
+
+
 def _split_lifts(raw, t, s, colors, cfg: VideoConfig):
     """A lift note (grey triangle, played by releasing the key) right behind a coloured note in the same lane
     crosses the scan line as ONE pulse: coloured body, then GREY (all channels nearly equal). The game counts it
@@ -334,17 +380,25 @@ def _split_lifts(raw, t, s, colors, cfg: VideoConfig):
     if cfg.lift_grey <= 0:
         return raw
     out = []
-    for item in raw:
+    for item in _split_gap_lifts(raw, s, colors, cfg):
+        if len(item) > 8:                                # already a lift
+            out.append(item)
+            continue
         rise, fall, lane, k0, k1, hi, peak, parts = item
         ks = [k for _, _, a, b in parts for k in range(a, b) if s[k, lane] >= cfg.lo_threshold]
         sat = [_saturation(colors[k, lane]) for k in ks]
         bright = [float(colors[k, lane].max()) for k in ks]
         cut = None
         for i in range(cfg.lift_frames, len(ks) - cfg.lift_frames + 1):
-            if (min(sat[i - cfg.lift_frames:i]) > cfg.lift_colour
-                    and max(sat[i:i + cfg.lift_frames]) < cfg.lift_grey
-                    and min(bright[i:i + cfg.lift_frames]) >= cfg.lift_bright
-                    and max(s[k, lane] for k in ks[i:]) >= hi):          # as strong as a real note
+            before, after = min(sat[i - cfg.lift_frames:i]), max(sat[i:i + cfg.lift_frames])
+            lit = bright[i:i + cfg.lift_frames]
+            grey = before > cfg.lift_colour and after < cfg.lift_grey and min(lit) >= cfg.lift_bright
+            # over the blue lane the grey triangle looks tinted (sat. 0.18-0.33): then the note must be clearly
+            # coloured and the pale tail short (a hold beam is tinted too, but long); the first pale frame may be a
+            # darker blend of both, so one bright frame is enough
+            tinted = (before > cfg.lift_gap_colour and after < cfg.lift_tint and max(lit) >= cfg.lift_bright
+                      and t[ks[-1]] - t[ks[i]] <= cfg.lift_gap_max_s)
+            if (grey or tinted) and max(s[k, lane] for k in ks[i:]) >= hi:   # as strong as a real note
                 cut = i
                 break
         if cut is None:
@@ -425,6 +479,33 @@ def fit_beat_grid(lines: Sequence[float], t_min: float = 0.2, t_max: float = 1.2
                 lines=int(len(x)), distinct=int(len(set(k[on]))), strength=float(r.max()))
 
 
+def tempo_drift(lines: Sequence[float], grid: dict, win_s: float = 20.0, step_s: float = 10.0, min_lines: int = 8,
+                min_strength: float = 0.5, max_dev: float = 0.02, max_off: float = 0.25, min_on: float = 0.3):
+    """Does the tempo stay constant? Every `win_s` window (step `step_s`) with enough beat lines gets its own grid
+    fit (period within +-10 % of the global one). A window counts only when its own fit is clear (strength >=
+    `min_strength`); it deviates when its tempo differs by more than `max_dev`, or when its lines sit more than
+    `max_off` of a beat off the global grid (only judged while they still line up with it, strength >= `min_on`).
+    Constant songs: within 1 % and 0.1 beat; Basket Case speeds up from ~170 to ~176-179 BPM.
+    -> [(t0, t1, local_bpm, offset_beats)] of the deviating windows."""
+    x = np.sort(np.asarray(lines, dtype=np.float64))
+    if not grid or len(x) < min_lines:
+        return []
+    p, ph = grid["period"], grid["phase"]
+    out = []
+    for a in np.arange(x[0], max(x[0] + 1e-9, x[-1] - win_s / 2), step_s):
+        w = x[(x >= a) & (x < a + win_s)]
+        if len(w) < min_lines:
+            continue
+        local = fit_beat_grid(w, 0.9 * p, 1.1 * p)
+        if not local or local["strength"] < min_strength:
+            continue
+        z = np.exp(2j * np.pi * (w - ph) / p).mean()
+        off = float(np.angle(z) / (2 * np.pi))
+        if abs(local["period"] / p - 1) > max_dev or (abs(z) >= min_on and abs(off) > max_off):
+            out.append((float(w[0]), float(w[-1]), float(local["bpm"]), off))
+    return out
+
+
 # ------------------------------------------------------------------ chart
 def make_beat_fn(tempo_map: Sequence[Tuple[float, float]], t0: float):
     """tempo_map: [(time_s, bpm), ...] -> beats(t) measured from t0 (piecewise linear)."""
@@ -453,10 +534,11 @@ def build_chart(events: List[Event], tempo_map, timesig=(4, 4), cfg: Optional[Vi
     t0 = events[0].time if song_start_s is None else song_start_s
     beat = make_beat_fn(tempo_map, t0)
 
-    # group simultaneous onsets (chords) into one note
+    # group simultaneous onsets (chords) into one note; two notes in the SAME lane are never a chord (a lift right
+    # behind its note would otherwise vanish into it)
     groups, cur = [], [events[0]]
     for e in events[1:]:
-        if e.time - cur[0].time <= cfg.chord_tol_s:
+        if e.time - cur[0].time <= cfg.chord_tol_s and all(c.lane != e.lane for c in cur):
             cur.append(e)
         else:
             groups.append(cur)

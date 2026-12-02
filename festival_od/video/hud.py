@@ -260,8 +260,9 @@ def _white_on_black(crop, scale):
 
 
 def first_int(text: str) -> Optional[int]:
-    """A results cell: '339', '1,234' or '180 (53%)'. Anything else (a misread letter) -> None."""
-    m = re.fullmatch(r"\s*(\d{1,3}(?:[,.]\d{3})+|\d+)\s*(?:\(\s*\d+\s*%\s*\))?\s*", text)
+    """A results cell: '339', '1,234' or '180 (53%)'; the cell must START with a clean number (a misread letter such as
+    'l80' -> None), what follows may be the percentage in any OCR shape ('(440/0)') or the panel edge ('|')."""
+    m = re.fullmatch(r"(\d{1,3}(?:[,.]\d{3})+|\d+)(?:\s*[(|].*)?", text.strip())
     return int(re.sub(r"\D", "", m.group(1))) if m else None
 
 

@@ -22,8 +22,8 @@ For a Fortnite Festival song, find exactly where to activate Overdrive (double p
 - `config.json` – game rules (see below).
 - `video/` – extraction: `extract.py` (video → Chart, shared by both CLIs), `signals.py` (detection, chart building),
   `capture.py` (OpenCV), `midiwriter.py`, `debug.py` (signal plot, events CSV, phrase time image), `calibrate.py` (fit of points per note/hold), `hud.py` + `ocr.ps1` (artist, title, instrument via Windows OCR), `__main__.py` (CLI), `video_config.json`.
-- `tests/test_all.py` (7 tests incl. DP vs. brute force) and `tests/test_video.py` (18 tests, synthetic video):
-  `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (25 tests, all pass).
+- `tests/test_all.py` (7 tests incl. DP vs. brute force) and `tests/test_video.py` (20 tests, synthetic video):
+  `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (27 tests, all pass).
 - `overlay.ps1` – Windows overlay (see below).
 
 ## Game rules – VERIFIED by the user (in-game measurements, Tap Vocals)
@@ -68,9 +68,9 @@ For lead/drums set max_multiplier to 4 (their point values are not verified).
   with no note in the chart). A few dim notes (signal 65–70) may still be missing there.
   Green Day – Basket Case (`data/basket_case.mp4`, UNTRIMMED: OBS window, lobby, two breaks, results screen; the
   first recording with an Esc pause at 2:28 was replaced by a flawless one). 169.97 BPM, 7 phrases, game: 226 notes,
-  87 Perfect / 139 Good / 0 missed, HUD score 49,069 (the results card says 47,062 – unexplained). We detect 225:
-  the two **lift notes** (green, 0:57.5 and 2:41.2) are found, one note is still missing (not a grey lift, not a weak
-  pulse at threshold 50). Fit on 15 HUD samples of the flawless run: **32.91 per note, 24.91 per hold beat**, all
+  87 Perfect / 139 Good / 0 missed, HUD score 49,069 (the results card says 47,062 – unexplained). We detect all 226
+  (the two grey **lift notes**, green, 0:57.5 and 2:41.2, plus one tinted lift found with Misery Business);
+  the optimum moved from 66,160 to 66,574 with it. Fit on 15 HUD samples of the flawless run: **32.91 per note, 24.91 per hold beat**, all
   samples within 0.6 % except t=20 s. Holds match the calibration (24.70); notes are 4.6 % below 34.49. Hypothesis:
   **Good scores less than Perfect** (this run 61 % Good; the earlier run with 64 % Good and one miss was also ~4 %
   below the model). Then a flawless run WITH the planned Overdrive: 66,082 in game (133 Perfect / 93 Good, 226 notes)
@@ -125,9 +125,20 @@ After the song (1 s steps from the end of the last highway run, up to 120 s) the
 shown when the player opens the details) is found by OCR of the whole panel ("Total notes"). Read as a whole the
 rows come out in the wrong order, so the value cells (x 738–878, rows y 545 Total / 582 Perfect / 619 Good, ±17 px,
 white-text mask x3) are OCR'd separately on the last 3 panel frames and voted. "0 (0%)" of Missed is not read by
-the OCR, so missed = total − perfect − good. A cell must read exactly as `339`, `1,234` or `180 (53%)` (a misread
-letter is rejected); a breakdown that does not add up is left out. Total ≠ chart note count → WARNING in plan.txt; no panel → "Note
-count not checked: <reason>". Verified: Sunflower Lead 339 = 339 (180/159/0), Basket Case 226 vs 225 (warning).
+the OCR, so missed = total − perfect − good. A cell must START with a clean number (`339`, `1,234`; a misread letter such as `l80` is
+rejected), anything after it may be the percentage in any OCR shape (`(440/0)`) or the panel edge (`|`); a breakdown that does not add up is left out. Total ≠ chart note count → WARNING in plan.txt; no panel → "Note
+count not checked: <reason>". Verified: Sunflower Lead 339 (180/159/0), Basket Case 226 (87/139/0), Misery Business 516 (286/230/0) – all
+match the chart since the tinted lifts are found.
+
+## Tempo check (`tempo_drift` in signals.py)
+The chart uses one constant tempo (the beat-grid fit). Every 20 s window of beat lines (step 10 s, ≥ 8 lines) gets
+its own grid fit (period within ±10 % of the global one); a window counts when its fit is clear (strength ≥ 0.5)
+and deviates when its tempo differs by > 2 %, or its lines sit > 0.25 beat off the global grid while still lining up
+with it (strength ≥ 0.3). Deviating windows → one WARNING with the video time ranges and local BPM (plan.txt).
+Measured: Sunflower, 4 Raws, Beanie, Die With A Smile within 1 % / 0.1 beat (no warning). **Basket Case speeds up**:
+170 BPM until ~1:05, then 176–177 BPM (1:05–2:05) and 178–179 BPM (2:22–2:45) – video timestamps are a clean 60 fps,
+so it is the song (punk, no click track), not dropped frames. Beat-line gaps alone are too coarse (frame-quantised).
+The played Overdrive run still matched the plan (−0.1 %). A tempo map from these local fits is the next step (v0.5).
 
 ## Lost phrases (Overdrive bar)
 `od_fill` measures the Overdrive bar under the hit line (rows y 903/905, x 630–1303, orange pixels; 25 % per phrase,
@@ -143,7 +154,18 @@ and crosses the scan line in the same pulse: coloured body, then GREY (raw chann
 `_split_lifts` splits a pulse after ≥2 saturated frames (saturation > 0.3) followed by ≥2 grey frames
 (saturation < 0.18, brightness ≥ 120, signal ≥ hi). Brighter tints of the note colour (pink highlight 235/103/109,
 yellow hold beam 146/129/78, the lit beam of a held note) are not grey. The lift inherits the glow of the note in front.
-Not handled: a lift behind a glowing (white) note – both parts are pale. events.csv has a `lift` column.
+Three more shapes, all from Paramore – Misery Business (`data/missery.mp4`, untrimmed, one break, results screen
+516 notes; we had 512, now 516): (1) **tinted, glued**: over the blue lane the grey triangle reads as sat. 0.18–0.33,
+so a pale tail (sat. < 0.35, at least one of the 2 frames bright ≥ 120 – the first is a darker blend) after a
+clearly coloured note (> 0.6) is split too when the tail is ≤ 0.12 s (a hold beam is tinted but long);
+(2) **behind a gap** (`_split_gap_lifts`): the triangle is its own pulse but starts < `merge_onset_s` after the note
+and was merged into it; it is tinted by the lane (pink over red, sat. 0.2–0.5), so a merged part that is short,
+bright, as strong as a note and paler (median sat. < 0.5) than the coloured note before it (≥ 0.6) is a lift
+(glowing notes split by a glint, a blue note's pale rim and hold beams stay merged); (3) a triangle further behind
+(gap > 80 ms) is already a separate note, but its pale colour marks it as glowing (harmless: a phrase needs ≥ 2
+notes). Every lift is timed like a note head (rise + head/2), like every note; chord grouping
+(`chord_tol_s`) never joins two events in the SAME lane (a lift right behind its note used to vanish into it). Not handled: a lift behind a glowing (white) note – both parts are pale.
+events.csv has a `lift` column.
 
 ## How detection works
 A thin strip of each lane above the hit line; colour change over time → pulses (sub-frame edge interpolation). A hold
@@ -177,7 +199,7 @@ unmatched. `-ReplayLog overlay_log_X.csv` prints that report for a saved log wit
 the game: `-DemoAt 32 -DemoShot x.png`. The game must run in Windowed Fullscreen. The on-screen texts are in English.
 
 ## Next steps (ideas)
-1. Tempo map for songs with tempo changes (the biggest gap for arbitrary songs).
+1. Tempo map for songs with tempo changes (Basket Case drifts 170 → 179 BPM; the warning exists).
 2. Robust plans: prefer plans whose windows do not end within a few ms of a note.
 3. Overlay settings file; automatic lane detection for other resolutions or band mode.
 4. Tests for the newer features (merge, signal_mix, MIDI taps, chords, overlay export).

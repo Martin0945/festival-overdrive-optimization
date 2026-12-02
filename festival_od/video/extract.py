@@ -6,7 +6,8 @@ from typing import Callable, Optional, Tuple
 
 import numpy as np
 
-from .signals import VideoConfig, detect_events, build_chart, detect_beat_lines, fit_beat_grid, song_states
+from .signals import (VideoConfig, detect_events, build_chart, detect_beat_lines, fit_beat_grid, song_states,
+                      tempo_drift)
 
 
 def fmt_video_time(sec: float) -> str:
@@ -37,7 +38,8 @@ def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Opti
         song = None
     else:
         song = None
-    grid = fit_beat_grid(detect_beat_lines(times, colors, cfg))
+    beat_lines = detect_beat_lines(times, colors, cfg)
+    grid = fit_beat_grid(beat_lines)
     events, stats = detect_events(times, colors, cfg, wide, grid)
     for st in stats:
         log("  lane {lane}: {pulses} pulses  noise {noise_sigma}  thresholds {hi}/{lo}  peak {peak}  "
@@ -83,14 +85,35 @@ def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Opti
         log(f"  phrase {i:2d}: video {fmt_video_time(ph['start_s'])} - {fmt_video_time(ph['end_s'])}  "
             f"({ph['notes']} glowing notes){note}")
     chart.warnings = check_pauses(song, events, cfg, log) if song else []
-    if lost:
-        msg = (f"WARNING: phrase {', '.join(map(str, lost))} did not fill the Overdrive bar - a glowing note was missed, "
-               f"so the phrase is shorter than in the game (or missing). The plan is probably wrong: record the song "
-               f"again and complete every phrase.")
+
+    def warn(msg):
         chart.warnings.append(msg)
         log(msg)
+    drift = tempo_drift(beat_lines, grid) if grid and not tempo_map_file else []
+    if drift:
+        warn(tempo_warning(drift, grid["bpm"]))
+    if lost:
+        warn(f"WARNING: phrase {', '.join(map(str, lost))} did not fill the Overdrive bar - a glowing note was missed, "
+             f"so the phrase is shorter than in the game (or missing). The plan is probably wrong: record the song "
+             f"again and complete every phrase.")
     chart.song_states = song
     return chart, events, stats, times, colors
+
+
+def tempo_warning(drift, bpm: float) -> str:
+    """Deviating windows from tempo_drift -> one warning with merged video time ranges and their local BPM."""
+    spans = []
+    for a, b, local, _ in drift:
+        if spans and a <= spans[-1][1]:
+            a0, b0, lo, hi = spans[-1]
+            spans[-1] = (a0, max(b0, b), min(lo, local), max(hi, local))
+        else:
+            spans.append((a, b, local, local))
+    where = ", ".join(f"{fmt_video_time(a)}-{fmt_video_time(b)} ({lo:.0f}"
+                      + (f"-{hi:.0f}" if round(hi) != round(lo) else "") + " BPM)" for a, b, lo, hi in spans)
+    return (f"WARNING: the tempo is not constant: {bpm:.1f} BPM overall, but the beat lines in video {where} follow "
+            f"another tempo. Overdrive lasts 32 beats, so its length in seconds is off there and the plan may be "
+            f"inaccurate (a tempo map is not supported yet).")
 
 
 def phrase_bar(t, bar, end_s, before_s=0.4, after_s=(0.2, 1.5)):
