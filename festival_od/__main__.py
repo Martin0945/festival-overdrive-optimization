@@ -100,7 +100,8 @@ def run_song(a):
     extracted = chart                                     # keeps phrase_info (video times) for the debug image
     # song and instrument from the HUD, read on a few frames while notes are being played
     ts = sorted(e.time for e in events)
-    info = read_song_info(a.chart, [ts[int(q * (len(ts) - 1))] for q in (0.2, 0.35, 0.5, 0.65, 0.8)])
+    spans = (getattr(extracted, "song_states", None) or {}).get("segments") or [(ts[0], ts[-1])]
+    info = read_song_info(a.chart, [ts[int(q * (len(ts) - 1))] for q in (0.2, 0.35, 0.5, 0.65, 0.8)], spans=spans)
     if info:
         print(f"Song: {label(info)}")
     video = os.path.basename(a.chart)

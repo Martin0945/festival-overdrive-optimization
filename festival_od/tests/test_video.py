@@ -165,6 +165,7 @@ class VideoExtraction(unittest.TestCase):
         self.assertEqual(first_int("180 (53%)"), 180)             # results screen cells
         self.assertEqual(first_int("1,234"), 1234)
         self.assertIsNone(first_int(""))
+        self.assertIsNone(first_int("l80 (53%)"))                  # a misread digit is rejected, not read as 80
 
     def test_hud_stitches_a_scrolling_title(self):
         from festival_od.video.hud import stitch
@@ -177,6 +178,7 @@ class VideoExtraction(unittest.TestCase):
             m = np.zeros((12, 160), np.float32)
             m[:, 20:20 + box] = line[:, s:s + box]
             masks.append(m)
+        masks[4][3, 150] = 1.0                                       # a stray white background pixel
         pano = stitch(masks)
         self.assertEqual(pano.shape[1], 300 - 4)                     # 2 clipped columns dropped at each edge
         np.testing.assert_array_equal(pano > 0.5, line[:, 2:298] > 0.5)

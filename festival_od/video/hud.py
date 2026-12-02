@@ -79,7 +79,8 @@ def ocr_images(video: str, images) -> Tuple[Optional[List[List[str]]], str]:
         paths = []
         for i, img in enumerate(images):
             paths.append(os.path.join(tmp, f"{i}.png"))
-            cv2.imwrite(paths[-1], img)
+            if not cv2.imwrite(paths[-1], img):
+                return None, f"cannot write the OCR crops next to the video ({tmp})"
         res = run_ocr(paths)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -109,7 +110,10 @@ def stitch(masks, fine=None, scale=1):
     masks = [masks[i] for i in keep]
     fine = [fine[i] for i in keep] if fine is not None else masks
     k = scale if fine is not masks else 1
-    cols = np.flatnonzero(np.max([m.max(axis=0) for m in masks], axis=0))
+    # columns with text in at least 10 % of the frames (a stray white background pixel does not widen the window)
+    cols = np.flatnonzero(np.mean([m.max(axis=0) for m in masks], axis=0) >= 0.1)
+    if not len(cols):
+        return None
     moving = max(np.abs(m - masks[0]).mean() for m in masks) > 0.01
     cut = 2 if moving else 0                                # columns at the box edge show clipped letters
     L, R = cols[0] + cut, cols[-1] + 1 - cut
@@ -170,10 +174,13 @@ def stitch(masks, fine=None, scale=1):
 
 
 def read_song_info(video: str, times: Sequence[float], log: Callable[[str], None] = print,
-                   window_s: float = 20.0) -> Optional[Dict[str, str]]:
+                   window_s: float = 20.0, spans: Optional[Sequence[Tuple[float, float]]] = None
+                   ) -> Optional[Dict[str, str]]:
     """OCR the HUD. `times` = a few video seconds during play: the instrument is read on those frames, the artist
     and title on a line stitched from `window_s` seconds of frames (5 per second) starting at two of them, so a
-    scrolling title is read whole. -> dict(artist, title, instrument) or None."""
+    scrolling title is read whole. Only frames inside `spans` [(t0, t1)] (the highway runs) are stitched, so a
+    window never reaches the results screen (its score sits where the title is), a break or the pause menu;
+    default = from the first to the last of `times`. -> dict(artist, title, instrument) or None."""
     import cv2
     import numpy as np
     cap = cv2.VideoCapture(video)
@@ -189,6 +196,8 @@ def read_song_info(video: str, times: Sequence[float], log: Callable[[str], None
         return None
     lines = {"artist": [], "title": []}
     step = max(1, round(fps / 5))
+    spans = list(spans) if spans else [(min(times), max(times))]
+    in_play = lambda x: any(a <= x <= b for a, b in spans)
     for t in sorted(times)[len(times) // 4::max(1, len(times) // 2)][:2]:
         cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
         ms = {k: [] for k in lines}
@@ -197,7 +206,7 @@ def read_song_info(video: str, times: Sequence[float], log: Callable[[str], None
             ok, f = cap.read()
             if not ok:
                 break
-            if i % step == 0:
+            if i % step == 0 and in_play(t + i / fps):
                 for k in lines:
                     y0, y1, x0, x1 = LINES[k]
                     ms[k].append(text_mask(f[y0:y1, x0:x1]))
@@ -251,7 +260,8 @@ def _white_on_black(crop, scale):
 
 
 def first_int(text: str) -> Optional[int]:
-    m = re.match(r"\D*?(\d[\d,.]*)", text)
+    """A results cell: '339', '1,234' or '180 (53%)'. Anything else (a misread letter) -> None."""
+    m = re.fullmatch(r"\s*(\d{1,3}(?:[,.]\d{3})+|\d+)\s*(?:\(\s*\d+\s*%\s*\))?\s*", text)
     return int(re.sub(r"\D", "", m.group(1))) if m else None
 
 
@@ -261,18 +271,21 @@ def read_results(video: str, start_s: float, max_s: float = 120.0) -> Tuple[Opti
     import cv2
     cap = cv2.VideoCapture(video)
     end = cap.get(cv2.CAP_PROP_FRAME_COUNT) / (cap.get(cv2.CAP_PROP_FPS) or 60.0)
-    frames, t = [], start_s
+    frames, t, read = [], start_s, 0
     while t < min(end, start_s + max_s):
         cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
         ok, f = cap.read()
         if not ok:
             break
+        read += 1
         if f.shape[0] >= 1080 and f.shape[1] >= 1920:
             frames.append(f)
         t += 1.0
     cap.release()
-    if not frames:
+    if not read:
         return None, "the recording ends with the song"
+    if not frames:
+        return None, "the recording is not 1920x1080"
     y0, y1, x0, x1 = STATS
     res, why = ocr_images(video, [_white_on_black(f[y0:y1, x0:x1], 2) for f in frames])
     if res is None:
@@ -293,6 +306,8 @@ def read_results(video: str, start_s: float, max_s: float = 120.0) -> Tuple[Opti
     out = {k: v.most_common(1)[0][0] for k, v in votes.items() if v}
     if "total" not in out:
         return None, "the STATS panel was found but its note count could not be read"
-    if "perfect" in out and "good" in out:
+    if "perfect" in out and "good" in out and out["perfect"] + out["good"] <= out["total"]:
         out["missed"] = out["total"] - out["perfect"] - out["good"]
+    else:                                                        # a breakdown that does not add up is left out
+        out = {"total": out["total"]}
     return out, ""

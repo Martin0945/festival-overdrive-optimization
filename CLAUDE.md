@@ -108,7 +108,8 @@ Lines cropped separately at 1920x1080: artist y 700–728, title y 728–762 (x 
 the raw colour crop the animated background made OCR drop the "4" of "4 Raws". A title too long for its box
 **scrolls** (marquee: ~10 s cycle, pause at both ends, jump back; seen on Sunflower – Spider-Man: Into the
 Spider-Verse, Lead), so artist and title are stitched (`stitch`): 20 s of frames at 5 fps from two starting points,
-each frame placed at the offset where it matches the line built so far (1x masks, frames that overlap too little wait
+only frames inside the highway runs (the results screen shows the score where the title is), window edges = columns
+with text in ≥ 10 % of frames (a stray background pixel does not widen it), each frame placed at the offset where it matches the line built so far (1x masks, frames that overlap too little wait
 for a later pass), composed from x3 cubic-upscaled masks and padded 90 px left/right (40 px lost the "4"). Two
 readings, most frequent wins, on a tie the longer. ~20 s per video.
 Instrument: colour crop x2 on black; mapped by keyword VOCAL/BASS/LEAD/DRUM → Tap Vocals/Bass/Lead/Drums. Five frames
@@ -124,7 +125,8 @@ After the song (1 s steps from the end of the last highway run, up to 120 s) the
 shown when the player opens the details) is found by OCR of the whole panel ("Total notes"). Read as a whole the
 rows come out in the wrong order, so the value cells (x 738–878, rows y 545 Total / 582 Perfect / 619 Good, ±17 px,
 white-text mask x3) are OCR'd separately on the last 3 panel frames and voted. "0 (0%)" of Missed is not read by
-the OCR, so missed = total − perfect − good. Total ≠ chart note count → WARNING in plan.txt; no panel → "Note
+the OCR, so missed = total − perfect − good. A cell must read exactly as `339`, `1,234` or `180 (53%)` (a misread
+letter is rejected); a breakdown that does not add up is left out. Total ≠ chart note count → WARNING in plan.txt; no panel → "Note
 count not checked: <reason>". Verified: Sunflower Lead 339 = 339 (180/159/0), Basket Case 226 vs 225 (warning).
 
 ## Lost phrases (Overdrive bar)
