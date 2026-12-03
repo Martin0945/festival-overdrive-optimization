@@ -47,6 +47,8 @@ def main(argv=None):
     ap.add_argument("--difficulty", default="expert", choices=["easy", "medium", "hard", "expert"])
     ap.add_argument("--rules", default=os.path.join(os.path.dirname(__file__), "config.json"))
     ap.add_argument("--list-tracks", action="store_true")
+    ap.add_argument("--instrument", help=".mid/.chart: point values of this instrument from config.json (e.g. Lead); "
+                                         "a video reads it from the HUD")
     ap.add_argument("--overlay", metavar="JSON", help="also write notes + activation windows for overlay.ps1")
     ap.add_argument("--horizon", type=float, default=None,
                     help="limit how far ahead (beats) activation start candidates are searched")
@@ -78,7 +80,7 @@ def main(argv=None):
     if a.list_tracks:
         print("\n".join(list_midi_tracks(a.chart)))
         return 0
-    rules = Rules.load(a.rules)
+    rules = Rules.load(a.rules, a.instrument)
     chart = load_chart(a.chart, track=a.track, difficulty=a.difficulty)
     if not chart.notes:
         print("No notes found. Check --track / --difficulty.", file=sys.stderr)
@@ -137,12 +139,12 @@ def run_song(a):
         mid = os.path.join(out if a.debug else tmp, "chart.mid")
         write_midi(chart, mid, "PART GUITAR", "expert")
         chart = load_chart(mid, track="PART GUITAR")
-    rules = Rules.load(a.rules)
+    instrument = info["instrument"] if info else None
+    rules = Rules.load(a.rules, instrument)
     warnings = list(getattr(extracted, "warnings", []))
-    if info and info["instrument"] in ("Lead", "Drums"):
-        rules.max_multiplier = 4
-        warnings.append(f"NOTE: {info['instrument']}: multiplier up to 4x; the point values were calibrated on Tap "
-                        f"Vocals and are not verified for this instrument.")
+    if instrument in ("Drums", "Bass"):
+        warnings.append(f"NOTE: {instrument}: the point values were calibrated on Tap Vocals and Lead and are not "
+                        f"verified for this instrument.")
     opt = Optimizer(chart, rules, a.horizon)
     res = opt.solve()
     safe = safe_spots(chart, a.safe_pause)

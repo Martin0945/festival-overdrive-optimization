@@ -33,7 +33,10 @@ Every version can be released on its own and verified with one or two runs in th
   (`overlay -Safe`), with its score cost shown
 - *(done)* **Robust plan:** the best plan when every Overdrive press may be 50 ms off (`overlay -Robust`)
 - Tests for everything since v0.2 (pulse merging, `signal_mix`, MIDI taps, chords, pauses, tempo map)
-- **Verify:** a song with a tempo change and a song in 6/8
+- **Verified (2026-12-03):** Basket Case with the tempo map, Die With A Smile (3/4 or 6/8), Misery Business with
+  the safe plan; presses cost ≤ 0.3 %, the game stays 1.6–3 % below the model (Tap Vocals)
+- *(done)* Lead calibrated (33.34 per note, 12.10 per hold beat; the Tap Vocals values were 12 % too high);
+  per-instrument values in config.json. A single black highway frame made a false note (fixed)
 
 ## v0.6.0-beta – live capture instead of video
 - The overlay records thin strips of the highway and the HUD while you play (a few MB) and sends them to WSL for

@@ -21,7 +21,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
 - Overlay: `sh overlay.sh SONG` (WSL) or `.\overlay.cmd SONG` (no name = newest), `-Safe` / `-Robust` = those plans. F8 get
   ready, F10 close (report). A hold activation is cued at its target time ("press SPACE while holding ...");
   activating during a hold is the user's practice, its exact scoring (hold ticks after the press doubled) is assumed.
-- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (32 tests, all pass).
+- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (34 tests, all pass).
 - Environment: Windows + WSL; OpenCV runs via `wsl -e python3` (`opencv-python-headless numpy`). Videos in `data/`,
   outputs in `songs/` – both git-ignored. Nothing is generated per song; debug files only behind `--debug`.
 
@@ -45,9 +45,19 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
 
 ## Rules – CALIBRATED (not verified)
 `config.json`: note_points 34.49, sustain_points_per_beat 24.70, min_sustain_beats 0 (a 1-beat minimum gave 11 %
-error), max_multiplier 6 (lead/drums 4, their point values unverified). The scoring document's 30 / 12 / 1 is wrong.
+error), max_multiplier 6. Its `instruments` section overrides per instrument (`Rules.load(path, instrument)`, the
+instrument comes from the HUD; `.mid` input: `--instrument`): **Lead** 4x, 33.34 per note, **12.10 per hold beat**
+(half of Tap Vocals) – fit of 61 HUD score samples of the flawless Sunflower run (53 % Perfect), within 0.7 % after
+the first samples; base model 48,170 vs game 48,059. Drums: 4x, points not measured; Bass: not measured. The scoring document's 30 / 12 / 1 is wrong.
 The model is within about ±2 % of played runs; the cause of the error is unknown (Good < Perfect was tested on Basket
 Case and is NOT confirmed). To find it: record a run with Overdrive and compare the score after every activation.
+Played runs with the overlay (2026-12-03, `-Log`; "model" = the chart scored with the logged Overdrive presses, so the
+press timing is taken out – it cost 0 to 0.3 %): Die With A Smile best plan 155,407 vs model 158,007 (−1.6 %, 54 %
+Perfect); Basket Case best plan 64,612 vs 66,592 (−3.0 %, 46 % Perfect; the earlier run with 59 % Perfect was
+−0.8 %); Misery Business safe plan 141,160 vs 144,737 (−2.5 %, 57 % Perfect). Tap Vocals: the game is always 1.6–3 %
+below the model. Lead with the Tap Vocals values was 12 % too high (Sunflower flawless 48,059 vs 54,861) → Lead
+values above; with them the robust-plan run (1 miss, late first press that swallowed phrase 2) is 58,308 vs model
+60,880 without the miss (a miss costs ~2,000–2,600 here).
 
 ## Detection (`video_config.json`, 1920×1080, 60 fps)
 - Scan row **y 640** (hold beams reach y≈720 and caused false holds at y 760); five 10 px lane strips at
@@ -55,6 +65,8 @@ Case and is NOT confirmed). To find it: record a run with Overdrive and compare 
   signal = half mean, half max of R/G/B change (dark red notes); hold ends below 0.25 × peak.
 - Pulses in one lane starting < 80 ms apart are one note (blue notes have a one-frame white rim); whiteness = minimum
   over the parts. Onsets within 30 ms in DIFFERENT lanes form a chord. Notes are timed at rise + head/2.
+- The game can draw the highway black for one frame (Die With A Smile 0:18.87 → a false note): runs of ≤ 2 frames
+  with all lanes near black are replaced by the previous frame (`drop_black_frames` in capture.py).
 - Song states: ≥4 of 5 hit-line rings visible (y 870) = highway; Esc menu detected by the navy top bar + "SONG MENU".
   Only highway frames are analysed; a pause within 1 s of notes is a warning (the image is frozen under the menu).
 - **Lift notes** (triangle right behind a note, same lane, counts as a normal note): grey tail (sat. < 0.18); tinted
@@ -67,8 +79,8 @@ Case and is NOT confirmed). To find it: record a run with Overdrive and compare 
   every 10 s, merging pieces within 1 %. Constant songs keep one tempo (unchanged). Basket Case: 169.6 → 176–179 BPM;
   its beat lines were up to 10.8 beats off the constant grid, 0.18 with the map. The tempo inside a break is a guess.
 - HUD (`hud.py`): artist/title/instrument OCR'd from fixed crops (white-text mask; scrolling titles are stitched from
-  frames inside the highway runs). Optional results-screen check (STATS panel, value cells read separately,
-  missed = total − perfect − good) → WARNING when the total differs from the chart.
+  frames inside the highway runs). Optional results-screen check (STATS panel, value cells read separately at x3
+  and x2 – "461" was read only at x2, missed = total − perfect − good) → WARNING when the total differs.
 
 ## Recordings (`data/`, all match the game's note count)
 | Video | Song | Notes |
@@ -76,9 +88,12 @@ Case and is NOT confirmed). To find it: record a run with Overdrive and compare 
 | missery.mp4 | Paramore – Misery Business, Tap Vocals, 172.97 BPM | 516 (results screen) |
 | noname_song_lead.mp4 | Post Malone – Sunflower, Lead, 89.99 BPM | 339 (results screen) |
 | basket_case.mp4 | Green Day – Basket Case, Tap Vocals, 170 BPM (tempo drift) | 226 (results screen) |
+| die_with_a_smile.mp4 | Lady Gaga, Bruno Mars – Die With A Smile, Tap Vocals, 3/4 (or 6/8, sheet music differs), ~158 BPM beat lines | 461 (results screen, 1 missed) |
 | basket_case_failed.mp4 | phrase 2 broken on purpose (lost-phrase test) | – |
-Also measured earlier: Die With A Smile (3/4, 158.04 BPM, 461 notes, video gone), Beanie (138.12 BPM, 138 notes
-incl. 14 chords), 4 Raws (144 BPM, 546 notes). When testing, use the three recordings with a results screen.
+Also measured earlier: Beanie (138.12 BPM, 138 notes incl. 14 chords), 4 Raws (144 BPM, 546 notes). When testing,
+use the four recordings with a results screen. Die With A Smile: Overdrive = 32 beat lines (verified earlier), so if the
+song is 6/8, the game counts the eighth-note lines (an inference, not checked otherwise); the time signature only
+changes measure numbers.
 
 ## Overlay
 Sync = first D/F/J/K/L press after F8, then the clock offset (±0.5 s) where most of the last 24 presses hit a note in

@@ -31,10 +31,13 @@ class Rules:
     chord_notes_separate: bool = True   # every note of a chord scores and counts for the streak (Beanie: 124 chords+notes = 138 in game)
 
     @classmethod
-    def load(cls, path: str) -> "Rules":
+    def load(cls, path: str, instrument: str = None) -> "Rules":
+        """config.json; its "instruments" section overrides values for one instrument (e.g. "Lead")."""
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-        return cls(**{k: v for k, v in data.items() if not k.startswith("_")})
+        over = (data.get("instruments") or {}).get(instrument or "", {})
+        data = {**data, **over}
+        return cls(**{k: v for k, v in data.items() if not k.startswith("_") and k != "instruments"})
 
     def save(self, path: str) -> None:
         with open(path, "w", encoding="utf-8") as f:

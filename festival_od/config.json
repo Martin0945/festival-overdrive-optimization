@@ -9,5 +9,10 @@
   "phrase_fill": 0.25,
   "min_activation": 0.25,
   "full_bar_beats": 32.0,
-  "max_bar": 1.0
+  "max_bar": 1.0,
+  "instruments": {
+    "_note": "Lead: fit of 61 HUD score samples of one flawless run (Sunflower, 53 % Perfect). Drums: points not measured.",
+    "Lead": {"max_multiplier": 4, "note_points": 33.34, "sustain_points_per_beat": 12.1},
+    "Drums": {"max_multiplier": 4}
+  }
 }

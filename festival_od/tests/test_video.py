@@ -206,6 +206,13 @@ class VideoExtraction(unittest.TestCase):
         self.assertTrue(all(a > 40 for a, b, bpm, off in d))
         self.assertTrue(any(abs(bpm - 125) < 1 for a, b, bpm, off in d))
 
+    def test_single_black_frames_are_bridged(self):
+        from festival_od.video.capture import drop_black_frames
+        black = [False, True, False, False, True, True, True, False, True]
+        vals = list(range(9))
+        self.assertEqual(drop_black_frames(black, vals), 1)
+        self.assertEqual(vals, [0, 0, 2, 3, 4, 5, 6, 7, 8])   # a long dark run and a black last frame stay
+
     def test_tempo_map_follows_a_tempo_change(self):
         from festival_od.video.signals import fit_beat_grid, fit_tempo_map, make_beat_fn
         rnd = np.random.default_rng(3)

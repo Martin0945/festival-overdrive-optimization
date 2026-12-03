@@ -49,6 +49,13 @@ class HandChecked(unittest.TestCase):
             self.assertIn(x.kind, ("hold", "pause"))
             self.assertTrue(any(a - 1e-6 <= x.start <= b + 1e-6 for a, b, k in spots))
 
+    def test_instrument_overrides_from_config(self):
+        cfg = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config.json")
+        vocals, lead = Rules.load(cfg), Rules.load(cfg, "Lead")
+        self.assertEqual((vocals.max_multiplier, lead.max_multiplier), (6, 4))
+        self.assertLess(lead.sustain_points_per_beat, vocals.sustain_points_per_beat)
+        self.assertEqual(Rules.load(cfg, "Tap Vocals").note_points, vocals.note_points)
+
     def test_robust_plan_keeps_a_note_at_the_window_end(self):
         # 120 BPM, 50 ms = 0.1 beat, window 4 beats. Spot A: notes 2, 3, 4 and a 3-note chord at 5.97, which only
         # just fits into a window started on note 2; spot B: 5 single notes with room to spare.

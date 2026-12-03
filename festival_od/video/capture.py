@@ -24,6 +24,7 @@ def read_colors(path: str, cfg: VideoConfig, start_s: float = 0.0, end_s: Option
     cols: List[np.ndarray] = []
     wides: List[np.ndarray] = []
     states: List[Tuple[int, int, float]] = []
+    black: List[bool] = []
     i = 0
     while True:
         ok, frame = cap.read()
@@ -34,6 +35,7 @@ def read_colors(path: str, cfg: VideoConfig, start_s: float = 0.0, end_s: Option
         cols.append(n)
         wides.append(w)
         states.append(frame_state(frame, cfg))
+        black.append(float(np.max(n)) < 12)      # the highway drawn black for a frame (all lanes ~1/1/1)
         i += 1
         if end_s is not None and (first + i) / fps >= end_s:
             break
@@ -42,11 +44,34 @@ def read_colors(path: str, cfg: VideoConfig, start_s: float = 0.0, end_s: Option
     cap.release()
     if not cols:
         raise IOError("No frames could be read")
+    drop_black_frames(black, cols, wides, states)
     idx_times = (first + np.arange(len(cols))) / fps
     t = np.asarray(stamps)
     if cfg.timestamps == "index" or not np.all(np.diff(t) > 0):
         t = idx_times        # missing or broken timestamps -> assume constant frame rate
     return t, np.asarray(cols), np.asarray(wides), np.asarray(states, dtype=np.float64).reshape(-1, 3)
+
+
+def drop_black_frames(black, *series, max_run: int = 2):
+    """The game can draw the highway black for a single frame (Die With A Smile at 0:18.87, the rest of the image is
+    normal): all lanes change at once -> a false note.
+    Runs of at most `max_run` black frames between normal frames take the previous frame's values; longer dark
+    stretches (fades to the lobby, loading) stay as they are. Edits the lists in place; -> number of frames fixed."""
+    fixed, i, n = 0, 0, len(black)
+    while i < n:
+        if not black[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and black[j]:
+            j += 1
+        if i > 0 and j < n and j - i <= max_run:
+            for k in range(i, j):
+                for s in series:
+                    s[k] = s[i - 1]
+            fixed += j - i
+        i = j
+    return fixed
 
 
 def save_frame(path: str, out_png: str, at_s: float, cfg: Optional[VideoConfig] = None,

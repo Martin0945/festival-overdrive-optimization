@@ -295,7 +295,8 @@ def read_results(video: str, start_s: float, max_s: float = 120.0) -> Tuple[Opti
     if not shown:
         return None, "the results screen with its STATS panel is not in the recording"
     shown = shown[-3:]                                           # the panel is static; a few frames for a vote
-    cells = [_white_on_black(f[y - 17:y + 17, 738:878], 3) for f in shown for y in STAT_ROWS.values()]
+    # two scales: the OCR drops some short cells at one of them ("461" read only at x2 on Die With A Smile)
+    cells = [_white_on_black(f[y - 17:y + 17, 738:878], s) for s in (3, 2) for f in shown for y in STAT_ROWS.values()]
     res, why = ocr_images(video, cells)
     if res is None:
         return None, why

@@ -32,7 +32,7 @@ Built as a fun side project using Claude Code.
    each plan; the activations themselves are only in the overlay files). The video file name does not
    matter (without OCR, e.g. outside Windows, the folder is named after it). If the recording continues to the
    results screen and you open the details (STATS panel with "Total notes"), the note count is checked
-   automatically; otherwise compare the printed number of notes, chords and phrases with the game. Lead and drums use a 4x multiplier (their point values are not verified). Options: `--timesig 3/4` (measure numbers only), `--bpm 120` (instead of the automatic
+   automatically; otherwise compare the printed number of notes, chords and phrases with the game. Lead and drums use a 4x multiplier; Lead has its own point values (`instruments` in config.json; drums not measured yet). Options: `--timesig 3/4` (measure numbers only), `--bpm 120` (instead of the automatic
    tempo), `--name`, `--debug`, `--safe-pause 1` (gap that counts as a pause for the safe plan, default 0.5 s).
 3. Start the overlay with the shared launcher and the song name (the exact command is printed at the end of step 2):
    ```bash
@@ -60,7 +60,7 @@ On two songs (Tap Vocals) the predicted score was within about ±2 % of the real
 Tempo changes are followed by a tempo map fitted to the beat lines.
 
 Limitations: lane positions are set for 1920×1080 solo play; point values are calibrated on
-Tap Vocals.
+Tap Vocals and Lead (drums and bass not measured).
 
 ## Tests
 ```bash
