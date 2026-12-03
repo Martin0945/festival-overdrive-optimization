@@ -71,6 +71,13 @@ class Chart:
                 out.append(onsets[hi - 1])
         return out
 
+    def bpm_at(self, beat: float) -> float:
+        bpm = self.tempos[0][1]
+        for b, x in self.tempos:
+            if b <= beat:
+                bpm = x
+        return bpm
+
     def seconds_at(self, beat: float) -> float:
         t = 0.0
         for i, (b, bpm) in enumerate(self.tempos):

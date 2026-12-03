@@ -28,21 +28,26 @@ Built as a fun side project using Claude Code.
    ```
    It reads the artist, title and instrument from the HUD (Windows built-in OCR), extracts the chart, finds the best
    activations and saves into `songs/TITLE_INSTRUMENT/` (e.g. `songs/beanie_tap_vocals/`): `overlay.json` (for the
-   overlay) and `plan.txt` (notes, phrases and scores; the activations are printed). The video file name does not
+   overlay), `overlay_safe.json` and `overlay_robust.json` (two other plans, see below) and `plan.txt` (notes, phrases and the score of
+   each plan; the activations themselves are only in the overlay files). The video file name does not
    matter (without OCR, e.g. outside Windows, the folder is named after it). If the recording continues to the
    results screen and you open the details (STATS panel with "Total notes"), the note count is checked
    automatically; otherwise compare the printed number of notes, chords and phrases with the game. Lead and drums use a 4x multiplier (their point values are not verified). Options: `--timesig 3/4` (measure numbers only), `--bpm 120` (instead of the automatic
-   tempo), `--name`, `--debug`.
+   tempo), `--name`, `--debug`, `--safe-pause 1` (gap that counts as a pause for the safe plan, default 0.5 s).
 3. Start the overlay with the shared launcher and the song name (the exact command is printed at the end of step 2):
    ```bash
    sh overlay.sh beanie_tap_vocals   # from WSL
    ```
    or `.\overlay.cmd beanie_tap_vocals` in Windows. Without a name (or by double-clicking `overlay.cmd`) the newest song is used;
    an unknown name lists the available songs. F8 = get ready (before the song), F10 = close. The overlay syncs to
-   your key presses on D F J K L. Options can be appended: `-NoSound`, `-CountEvery 3`, `-CountClicks`, `-WarnS`,
+   your key presses on D F J K L. `-Safe` uses the **safe plan**: Overdrive is activated only while you hold a long
+   note or on the first note after a pause between notes, never in the middle of a fast passage (unless the bar is
+   full and the next phrase would be wasted before a calm moment comes). It usually scores
+   a little less; plan.txt shows how much. `-Robust` uses the **robust plan**: it still works when your Overdrive
+   press is up to 50 ms early or late (`--robust-ms` when analysing), where the best plan may lose a note at the
+   end of a window. Other options: `-NoSound`, `-CountEvery 3`, `-CountClicks`, `-WarnS`,
    `-AudioLeadMs`, `-Volume`, `-OdKey LShiftKey`, `-X`/`-Y`, `-Log`.
-   After F10 the console shows a short summary of the last try: notes matched to a key press in the right lane
-   and whether every Overdrive activation was pressed on time (an estimate; the game score is the truth).
+   After F10 the console shows whether every Overdrive activation of the last try was pressed on time.
 
 **Debug files** are written only with `--debug`: `events.csv` (every detected note) and `phrases.png` (a "time image"
 of every phrase – count the white notes between the red lines and compare with the game). The overlay saves

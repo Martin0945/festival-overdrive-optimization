@@ -31,6 +31,66 @@ class HandChecked(unittest.TestCase):
         a = res.activations[0]
         self.assertGreater(a.end - a.start, 4.0)
 
+    def test_safe_plan_uses_holds_and_pauses(self):
+        from festival_od.optimizer import safe_spots
+        # 120 BPM (0.5 s per beat): dense notes, a hold at beat 8 (4 beats), dense notes, a pause, dense notes
+        beats = [0, 1, 2, 3, 4, 5, 6, 7] + [12, 12.5, 13, 13.5] + [20, 20.5, 21, 21.5, 22]
+        notes = [Note(b) for b in beats] + [Note(8, 4.0)]
+        chart = Chart(notes, [(0, 2)], [(0.0, 120.0)])
+        spots = safe_spots(chart, pause_s=1.0, margin_s=0.2)
+        self.assertIn(("pause", 20 - EPS), [(k, a) for a, b, k in spots])
+        self.assertTrue(any(k == "hold" and a >= 8.4 - 1e-6 and b <= 11.6 + 1e-6 for a, b, k in spots))
+        rules = simple_rules(sustain_points_per_beat=0.5)
+        best = Optimizer(chart, rules).solve()
+        safe = Optimizer(chart, rules, safe=spots).solve()
+        self.assertLessEqual(safe.optimal_score, best.optimal_score + 1e-9)
+        self.assertTrue(safe.activations)
+        for x in safe.activations:
+            self.assertIn(x.kind, ("hold", "pause"))
+            self.assertTrue(any(a - 1e-6 <= x.start <= b + 1e-6 for a, b, k in spots))
+
+    def test_robust_plan_keeps_a_note_at_the_window_end(self):
+        # 120 BPM, 50 ms = 0.1 beat, window 4 beats. Spot A: notes 2, 3, 4 and a 3-note chord at 5.97, which only
+        # just fits into a window started on note 2; spot B: 5 single notes with room to spare.
+        notes = [Note(0), Note(2), Note(3), Note(4), Note(5.97, 0.0, (0, 1, 2))]
+        notes += [Note(b) for b in (20, 20.5, 21, 21.5, 22)]
+        chart = Chart(notes, [(0, 0.5)], [(0.0, 120.0)])
+        rules = simple_rules(full_bar_beats=4.0)
+        opt = Optimizer(chart, rules)
+        best = opt.solve()
+        robust = Optimizer(chart, rules, robust_s=0.05).solve()
+        self.assertAlmostEqual(best.optimal_score - best.base_score, 6)
+        self.assertLess(opt.worst_score(best, 0.05), best.base_score + 5)
+        self.assertGreaterEqual(opt.worst_score(robust, 0.05), best.base_score + 5)
+        self.assertLessEqual(robust.optimal_score, best.optimal_score)
+
+    def test_safe_plan_does_not_waste_a_phrase_on_a_full_bar(self):
+        from festival_od.optimizer import safe_spots
+        # 5 one-note phrases in a steady stream (no hold, no pause), so no calm spot until the end
+        beats = [i * 0.5 for i in range(80)]
+        chart = Chart([Note(b) for b in beats], [(b, b + 0.1) for b in (2, 6, 10, 14, 18)], [(0.0, 120.0)])
+        rules = simple_rules(phrase_fill=0.25, min_activation=0.25, full_bar_beats=8.0)
+        safe = Optimizer(chart, rules, safe=safe_spots(chart)).solve()
+        self.assertTrue(safe.activations)
+        first = safe.activations[0]
+        self.assertEqual(first.kind, "full")
+        self.assertLess(first.start, 18)              # before the 5th phrase would be lost
+
+    def test_safe_plan_loses_no_overdrive(self):
+        from festival_od.optimizer import safe_spots
+        # 4 phrases on a stream, a pause at beat 21.5, the 5th phrase 1 beat later: activating after the pause on a
+        # full bar would lose part of the 5th phrase (it comes before 25 % of the bar is used)
+        beats = [i * 0.5 for i in range(41)] + [21.5 + i * 0.5 for i in range(40)]
+        chart = Chart([Note(b) for b in beats], [(b, b + 0.1) for b in (2, 6, 10, 14, 22.5)], [(0.0, 120.0)])
+        rules = simple_rules(phrase_fill=0.25, min_activation=0.25, full_bar_beats=8.0)
+        o = Optimizer(chart, rules, safe=safe_spots(chart))
+        res = o.solve()
+        self.assertTrue(res.activations)
+        j = 0
+        for x in res.activations:
+            self.assertFalse(o._wastes(j, x.start))
+            j = bisect_left(o.pt, x.end)
+
 
 class Sustains(unittest.TestCase):
     def rules(self):

@@ -8,6 +8,8 @@ Directly:  powershell -ExecutionPolicy Bypass -File overlay.ps1 [-Song NAME | -J
 SONG is a folder in songs/ created by `python3 -m festival_od VIDEO`; without it the newest song is used.
 Options:   -OdKey Space  -Lanes "D,F,J,K,L"  -X/-Y window position (-1 = default)
            -Compact     small window next to the highway at the hit line: big 3 - 2 - 1 - NOW in the note colour
+           -Safe        the safe plan: activations only during a hold or on the first note after a pause
+           -Robust      the robust plan: still works when the Overdrive press is up to 50 ms early or late
            -NoSound     no audio count-in (otherwise a warning tone, clicks before the activation and a high tone on the note)
            -AudioLeadMs play sounds this much earlier (Windows audio latency, default 60; raise it if the tone is late)
            -Volume      volume 0-1 (default 0.6)
@@ -32,6 +34,8 @@ param(
     [int]$Y = -1,
     [switch]$Compact,
     [switch]$NoSound,
+    [switch]$Safe,                 # use the safe plan (overlay_safe.json: activations during holds or after pauses)
+    [switch]$Robust,               # use the robust plan (overlay_robust.json: tolerates a press 50 ms off)
     [int]$AudioLeadMs = 60,
     [double]$Volume = 0.6,
     [int]$CountEvery = 2,
@@ -80,7 +84,7 @@ public class OdOverlay : Form
     bool saved; string savedPath = "";
     volatile bool running = true;
     public static double DemoAt = -1; public static string DemoShot = ""; public static bool SaveLog;
-    public static bool Compact, Sound = true; public static double LeadS = 0.06, Volume = 0.6; public static double[] ASpb;
+    public static bool Compact, Sound = true; public static double LeadS = 0.06, Volume = 0.6; public static double[] ASpb; public static bool[] AHold;
     public static int CountEvery = 2, CountClicks = 3; public static double WarnS = 4;
     readonly List<KeyValuePair<double, int>> cues = new List<KeyValuePair<double, int>>();   // song time, 0 = click / 1 = accent
     int cueIdx; System.Media.SoundPlayer clickP, accentP, warnP;
@@ -339,7 +343,10 @@ public class OdOverlay : Form
         Color head = Math.Abs(dt) < 0.07 ? Color.LimeGreen : dt < 1.0 ? Color.Gold : Color.White;
         string when = Math.Abs(dt) < 0.07 ? "NOW!" : dt < 0 ? "" : string.Format(CultureInfo.InvariantCulture, "in {0:0.0} s", dt);
         Txt(g, string.Format("Activation {0}/{1}  {2}", k + 1, aT.Length, when), Big, head, 12, 4);
-        Txt(g, "play the " + LaneName[aNextL[k]] + " note with " + odName.ToUpper() + "  (after " + LaneName[aPrevL[k]] + ")", Mid, Color.Silver, 14, 44);
+        if (AHold != null && k < AHold.Length && AHold[k])
+            Txt(g, "press " + odName.ToUpper() + " while holding the " + LaneName[aNextL[k]] + " note", Mid, Color.Silver, 14, 44);
+        else
+            Txt(g, "play the " + LaneName[aNextL[k]] + " note with " + odName.ToUpper() + "  (after " + LaneName[aPrevL[k]] + ")", Mid, Color.Silver, 14, 44);
 
         // mini highway: time runs right -> left, the white line is "now"
         const float L = 16, R = 584, top = 76, bot = 136; const double back = 0.5, ahead = 2.5;
@@ -415,29 +422,8 @@ public class OdOverlay : Form
             var presses = new List<KeyValuePair<double, int>>();        // song time, lane (-1 = OD key)
             foreach (var kv in log)
                 presses.Add(new KeyValuePair<double, int>(kv.Key - t0 - corr, kv.Value == "OD" ? -1 : kv.Value[4] - '0'));
-            double lastPress = presses[presses.Count - 1].Key;
-            var used = new bool[presses.Count];
-            int played = 0, hit = 0;
-            for (int i = 0; i < nt.Length; i++)
-            {
-                if (nt[i] > lastPress + 0.2) break;                     // closed early: only the part that was played
-                played++;
-                int best = -1;
-                for (int j = 0; j < presses.Count; j++)
-                {
-                    if (used[j] || Math.Abs(presses[j].Key - nt[i]) > 0.1) continue;
-                    int ln = presses[j].Value;
-                    bool ok = ln < 0 || (NoteMask != null ? ((NoteMask[i] >> ln) & 1) == 1 : nl[i] == ln);
-                    if (ok && (best < 0 || Math.Abs(presses[j].Key - nt[i]) < Math.Abs(presses[best].Key - nt[i]))) best = j;
-                }
-                if (best >= 0) { used[best] = true; hit++; }
-            }
+            double lastPress = presses[presses.Count - 1].Key;      // closed early: only the activations that were due
             var sb = new StringBuilder();
-            sb.AppendLine("--- Song summary (last try; estimated from your key presses, the game score is the truth) ---");
-            if (played < nt.Length) sb.AppendLine(string.Format("Closed early: {0} of {1} notes were due.", played, nt.Length));
-            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                "Notes matched to a key press in the right lane (+-100 ms): {0}/{1} ({2:0}%)",
-                hit, played, played > 0 ? 100.0 * hit / played : 0));
             int onTime = 0, due = 0; var acts = new StringBuilder();
             for (int i = 0; i < aT.Length; i++)
             {
@@ -492,11 +478,18 @@ if (-not $Json) {
         if ($newest) { $Json = $newest.FullName }
     }
 }
+if ($Safe -and $Robust) { Write-Host "Use either -Safe or -Robust, not both."; exit 1 }
 if (-not $Json -or -not (Test-Path $Json)) {
     $have = @(Get-ChildItem -Path (Join-Path $PSScriptRoot "songs") -Directory -ErrorAction SilentlyContinue |
         Where-Object { Test-Path (Join-Path $_.FullName "overlay.json") } | ForEach-Object { $_.Name })
     Write-Host ("Song not found: '{0}'. Available: {1}" -f $(if ($Song) { $Song } else { $Json }), ($(if ($have) { $have -join ", " } else { "none - run python3 -m festival_od VIDEO first" })))
     exit 1
+}
+$variant = if ($Safe) { "safe" } elseif ($Robust) { "robust" } else { "" }
+if ($variant) {         # the other plan next to the given or found overlay.json
+    $other = Join-Path (Split-Path -Parent (Resolve-Path $Json)) "overlay_$variant.json"
+    if (Test-Path $other) { $Json = $other }
+    else { Write-Host "No $variant plan for this song yet (overlay_$variant.json) - run python3 -m festival_od VIDEO again."; exit 1 }
 }
 $d = Get-Content -Raw -Encoding UTF8 $Json | ConvertFrom-Json
 $folder = Split-Path -Leaf (Split-Path -Parent (Resolve-Path $Json))
@@ -527,7 +520,19 @@ $odVk = [int][System.Windows.Forms.Keys]$OdKey
 [OdOverlay]::LeadS = $AudioLeadMs / 1000.0; [OdOverlay]::Volume = $Volume
 [OdOverlay]::CountEvery = $CountEvery; [OdOverlay]::CountClicks = $CountClicks; [OdOverlay]::WarnS = $WarnS
 [OdOverlay]::ASpb = [double[]]@($A | ForEach-Object { if ($_.spb) { [double]$_.spb } else { 0.0 } })
+[OdOverlay]::AHold = [bool[]]@($A | ForEach-Object { [bool]$_.hold })
 Write-Host ("Notes: {0}, activations: {1}, OD key: {2}, lanes: {3}. F8 = get ready, F10 = close." -f $noteT.Length, $aT.Length, $OdKey, $Lanes)
+# scores of all plans of this song (perfect run), the one in use marked
+$songDir = Split-Path -Parent (Resolve-Path $Json)
+$inv = [Globalization.CultureInfo]::InvariantCulture
+Write-Host "Plans (score with a perfect run):"
+foreach ($p in @(@("", "best", ""), @("safe", "safe", "-Safe"), @("robust", "robust", "-Robust"))) {
+    $f = Join-Path $songDir $(if ($p[0]) { "overlay_$($p[0]).json" } else { "overlay.json" })
+    if (-not (Test-Path $f)) { continue }
+    $sc = (Get-Content -Raw -Encoding UTF8 $f | ConvertFrom-Json).score_optimal
+    $mark = if ($p[0] -eq $variant) { "   <- this run" } else { "" }
+    Write-Host ("  {0,-7} {1,-8} {2,8}{3}" -f $p[1], $p[2], ([double]$sc).ToString("N0", $inv), $mark)
+}
 
 if ($ReplayLog) {
     $rows = @(Get-Content $ReplayLog | Where-Object { $_ -match '^[0-9.-]+,' } | ForEach-Object { , ($_ -split ',') })
@@ -539,5 +544,4 @@ if ($ReplayLog) {
 if ($rep) {
     Write-Host ""
     Write-Host $rep
-    if ($d.score_optimal) { Write-Host ("Planned score with a perfect run: " + ([double]$d.score_optimal).ToString("N0", [Globalization.CultureInfo]::InvariantCulture)) }
 }

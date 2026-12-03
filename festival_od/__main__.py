@@ -4,7 +4,7 @@ import sys
 
 from .model import Rules
 from .parsers import load_chart, list_midi_tracks
-from .optimizer import Optimizer
+from .optimizer import Optimizer, safe_spots
 
 
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".avi", ".webm")
@@ -29,8 +29,10 @@ def report(chart, res):
         m, b = chart.measure_at(x.start)
         m2, b2 = chart.measure_at(x.end)
         s, e = chart.seconds_at(x.start), chart.seconds_at(x.end)
+        where = {"hold": "  [during a hold]", "pause": "  [after a pause]",
+                 "full": "  [bar full, no calm spot before the next phrase]"}.get(x.kind, "")
         out.append(f"{i}. Activate at measure {m}, beat {b:.2f} ({fmt_time(s)})  -> ends at measure {m2}, "
-                   f"beat {b2:.2f} ({fmt_time(e)})  bar {x.bar*100:.0f}%  gain +{x.gain:,.0f}")
+                   f"beat {b2:.2f} ({fmt_time(e)})  bar {x.bar*100:.0f}%  gain +{x.gain:,.0f}{where}")
     if not res.activations:
         out.append("No activation is worthwhile / possible in this chart.")
     return out
@@ -48,6 +50,15 @@ def main(argv=None):
     ap.add_argument("--overlay", metavar="JSON", help="also write notes + activation windows for overlay.ps1")
     ap.add_argument("--horizon", type=float, default=None,
                     help="limit how far ahead (beats) activation start candidates are searched")
+    ap.add_argument("--safe", action="store_true",
+                    help=".mid/.chart: plan only calm activations (during a hold or on the first note after a pause); "
+                         "a video always gets all three plans")
+    ap.add_argument("--safe-pause", type=float, default=0.5, metavar="S",
+                    help="seconds without notes that count as a pause for the safe plan (default 0.5)")
+    ap.add_argument("--robust", action="store_true",
+                    help=".mid/.chart: plan for the worst press timing within --robust-ms (a video always gets it)")
+    ap.add_argument("--robust-ms", type=float, default=50.0, metavar="MS",
+                    help="how far an Overdrive press may be off, either way, for the robust plan (default 50)")
     v = ap.add_argument_group("screen recording input")
     v.add_argument("--name", help="song folder name (default: the video file name)")
     v.add_argument("--out-dir", default=os.path.join(REPO_DIR, "songs"), help="where song folders are created")
@@ -72,10 +83,14 @@ def main(argv=None):
     if not chart.notes:
         print("No notes found. Check --track / --difficulty.", file=sys.stderr)
         return 1
-    res = Optimizer(chart, rules, a.horizon).solve()
+    safe = safe_spots(chart, a.safe_pause) if a.safe else None
+    opt = Optimizer(chart, rules, a.horizon, safe, a.robust_ms / 1000.0 if a.robust else 0.0)
+    res = opt.solve()
     print("\n".join(report(chart, res)))
+    if a.robust:
+        print(f"With every press up to {a.robust_ms:g} ms off, at worst: {opt.worst_score(res, a.robust_ms / 1000):,.0f}")
     if a.overlay:
-        write_overlay(a.overlay, chart, rules, res, a.horizon)
+        write_overlay(a.overlay, chart, rules, res, a.horizon, safe=safe)
         print(f"\nWrote {a.overlay} (for overlay.ps1)")
     return 0
 
@@ -128,10 +143,24 @@ def run_song(a):
         rules.max_multiplier = 4
         warnings.append(f"NOTE: {info['instrument']}: multiplier up to 4x; the point values were calibrated on Tap "
                         f"Vocals and are not verified for this instrument.")
-    res = Optimizer(chart, rules, a.horizon).solve()
+    opt = Optimizer(chart, rules, a.horizon)
+    res = opt.solve()
+    safe = safe_spots(chart, a.safe_pause)
+    res_safe = Optimizer(chart, rules, a.horizon, safe).solve()
+    rs = a.robust_ms / 1000.0
+    res_rob = Optimizer(chart, rules, a.horizon, robust_s=rs).solve()
     lines = report(chart, res)
     k = lines.index("")
     summary = lines[:k]                                   # notes, phrases, scores (the activations are in the overlay)
+    kinds = [x.kind for x in res_safe.activations]
+    summary.append(f"Safe plan (overlay -Safe):  {res_safe.optimal_score:,.0f}  "
+                   f"({res_safe.optimal_score - res.optimal_score:+,.0f} vs optimal; {kinds.count('hold')} during a "
+                   f"hold, {kinds.count('pause')} after a pause of {a.safe_pause:g} s+"
+                   + (f", {kinds.count('full')} with a full bar anywhere" if "full" in kinds else "") + ")")
+    summary.append(f"Robust plan (overlay -Robust): {res_rob.optimal_score:,.0f}  "
+                   f"({res_rob.optimal_score - res.optimal_score:+,.0f} vs optimal); with every Overdrive press up to "
+                   f"{a.robust_ms:g} ms off, at worst {opt.worst_score(res_rob, rs):,.0f} "
+                   f"(the optimal plan: {opt.worst_score(res, rs):,.0f})")
     if getattr(extracted, "tempo_note", None):
         summary.append(extracted.tempo_note)
     # optional check: the note count on the results screen after the song, if the recording shows it
@@ -150,11 +179,13 @@ def run_song(a):
                             + ("notes were not detected." if n_notes < stats["total"] else "extra notes were detected."))
     else:
         summary.append(f"Note count not checked: {why}.")
-    print("\n" + "\n".join(summary + lines[k:] + [""] * bool(warnings) + warnings))
+    print("\n" + "\n".join(summary + [""] * bool(warnings) + warnings))      # activations: see the overlay
     head = f"{label(info)}   [{video}]" if info else video
     with open(plan, "w", encoding="utf-8") as f:
         f.write("\n".join([head] + summary + [""] * bool(warnings) + warnings) + "\n")
     write_overlay(os.path.join(out, "overlay.json"), chart, rules, res, a.horizon, info)
+    write_overlay(os.path.join(out, "overlay_safe.json"), chart, rules, res_safe, a.horizon, info, safe)
+    write_overlay(os.path.join(out, "overlay_robust.json"), chart, rules, res_rob, a.horizon, info)
     if a.debug:
         from .video.debug import dump_events, phrase_image
         dump_events(events, cfg, os.path.join(out, "events.csv"))
@@ -162,17 +193,18 @@ def run_song(a):
         n = phrase_image(a.chart, cfg, extracted, events, os.path.join(out, "phrases.png"))
         print(f"Debug: wrote chart.mid, events.csv and phrases.png ({n} phrases)")
     extra = " -Log" if a.debug else ""
-    print(f"\nSaved to {os.path.relpath(out)}/ (overlay.json, plan.txt)")
-    print("Start the overlay:")
+    print(f"\nSaved to {os.path.relpath(out)}/ (overlay.json, overlay_safe.json, overlay_robust.json, plan.txt)")
+    print("Start the overlay (add -Safe or -Robust for those plans):")
     print(f"  WSL:      sh {os.path.relpath(os.path.join(REPO_DIR, 'overlay.sh'))} {name}{extra}")
     print(f"  Windows:  .\\overlay.cmd {name}{extra}   (double-click overlay.cmd = the newest song)")
     print("  Options can be appended, e.g. -NoSound, -CountEvery 3, -OdKey LShiftKey")
     return 0
 
 
-def write_overlay(path, chart, rules, res, horizon=None, info=None):
+def write_overlay(path, chart, rules, res, horizon=None, info=None, safe=None):
     """Times in seconds from the FIRST NOTE. For every activation the interval of start times that give
-    the same gain (the overlay aims at its middle, so a reaction error does not cost notes)."""
+    the same gain (the overlay aims at its middle, so a reaction error does not cost notes). An activation during
+    a hold (safe plan) stays inside that hold and is cued at its target time instead of on a note (hold=true)."""
     import json
     opt = Optimizer(chart, rules, horizon)
     t0 = chart.seconds_at(chart.notes[0].beat)
@@ -185,6 +217,11 @@ def write_overlay(path, chart, rules, res, horizon=None, info=None):
         prv = nxt - 1
         lo_b = beats[prv] + 1e-3 if prv >= 0 else x.start
         hi_b = beats[nxt] - 1e-3 if nxt < len(beats) else x.start
+        hold = x.kind == "hold"
+        if hold:          # stay inside the held note named on screen (the latest hold that contains the start)
+            held = next(n for n in reversed(chart.notes) if n.length > 0 and n.beat < x.start <= n.beat + n.length)
+            lo_b, hi_b = next((a, b) for a, b, kind in safe if kind == "hold" and a - 1e-6 <= x.start <= b + 1e-6)
+            lo_b, hi_b = max(lo_b, held.beat), min(hi_b, held.beat + held.length)
         ok = []
         steps = 200
         for k in range(steps + 1):
@@ -194,12 +231,15 @@ def write_overlay(path, chart, rules, res, horizon=None, info=None):
                 ok.append(t)
         lo, hi = (min(ok), max(ok)) if ok else (x.start, x.start)
         last = max(k for k, b in enumerate(beats) if b < x.end)
-        acts.append(dict(target=sec((lo + hi) / 2), lo=sec(lo), hi=sec(hi), gain=round(x.gain),
+        target = (lo + hi) / 2
+        cue = target if hold else (beats[nxt] if nxt < len(beats) else x.start)
+        acts.append(dict(target=sec(target), lo=sec(lo), hi=sec(hi), gain=round(x.gain),
                          prev=[sec(beats[prv]), list(chart.notes[prv].lanes)] if prv >= 0 else None,
-                         next=[sec(beats[nxt]), list(chart.notes[nxt].lanes)] if nxt < len(beats) else None,
+                         next=([sec(target), list(held.lanes)] if hold else
+                               [sec(beats[nxt]), list(chart.notes[nxt].lanes)] if nxt < len(beats) else None),
                          last=[sec(beats[last]), list(chart.notes[last].lanes)], end=sec(x.end),
-                         spb=round(chart.seconds_at(beats[nxt] if nxt < len(beats) else x.start)
-                                   - chart.seconds_at((beats[nxt] if nxt < len(beats) else x.start) - 1.0), 5)))
+                         spb=round(chart.seconds_at(cue) - chart.seconds_at(cue - 1.0), 5),
+                         **({"hold": True} if hold else {})))
     data = dict(notes=[[sec(n.beat), list(n.lanes)] for n in chart.notes], activations=acts,
                 score_base=round(res.base_score), score_optimal=round(res.optimal_score), **(info or {}))
     with open(path, "w", encoding="utf-8") as f:

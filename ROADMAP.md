@@ -29,7 +29,9 @@ Every version can be released on its own and verified with one or two runs in th
 - *(done)* Warning when the tempo is not constant (local grid fits on 20 s windows of beat lines)
 - *(done)* **Tempo map** from the numbered beat lines when the tempo changes (Basket Case ~170 → 176-179 BPM);
   constant songs keep one tempo
-- **Robust plans:** among nearly equal plans prefer windows that do not end a few ms from a note
+- *(done)* **Safe plan** next to the best one: activations only during a hold or on the first note after a pause
+  (`overlay -Safe`), with its score cost shown
+- *(done)* **Robust plan:** the best plan when every Overdrive press may be 50 ms off (`overlay -Robust`)
 - Tests for everything since v0.2 (pulse merging, `signal_mix`, MIDI taps, chords, pauses, tempo map)
 - **Verify:** a song with a tempo change and a song in 6/8
 
