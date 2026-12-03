@@ -132,6 +132,8 @@ def run_song(a):
     lines = report(chart, res)
     k = lines.index("")
     summary = lines[:k]                                   # notes, phrases, scores (the activations are in the overlay)
+    if getattr(extracted, "tempo_note", None):
+        summary.append(extracted.tempo_note)
     # optional check: the note count on the results screen after the song, if the recording shows it
     span = (getattr(extracted, "song_states", None) or {}).get("song")
     stats, why = read_results(a.chart, (span[1] if span else max(e.time for e in events)) + 1.0)

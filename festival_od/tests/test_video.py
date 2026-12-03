@@ -206,6 +206,20 @@ class VideoExtraction(unittest.TestCase):
         self.assertTrue(all(a > 40 for a, b, bpm, off in d))
         self.assertTrue(any(abs(bpm - 125) < 1 for a, b, bpm, off in d))
 
+    def test_tempo_map_follows_a_tempo_change(self):
+        from festival_od.video.signals import fit_beat_grid, fit_tempo_map, make_beat_fn
+        rnd = np.random.default_rng(3)
+        # 120 BPM for 60 s, a 10 s break without lines, then 126 BPM; 70 % of lines seen, jitter, 15 spurious
+        t = np.concatenate([np.arange(0, 60, 0.5), 60 + np.arange(0, 60, 60 / 126)])
+        seen = (rnd.random(len(t)) < 0.7) & ((t < 62) | (t > 72))
+        x = np.sort(np.concatenate([t[seen] + rnd.normal(0, 0.012, seen.sum()), rnd.uniform(0, 60, 15)]))
+        tm = fit_tempo_map(x, fit_beat_grid(x))
+        self.assertLessEqual(len(tm), 3)
+        self.assertAlmostEqual(tm[0][1], 120, delta=0.6)
+        self.assertAlmostEqual(tm[-1][1], 126, delta=0.6)
+        beat = make_beat_fn(tm, 0.0)
+        self.assertAlmostEqual(beat(115.0) - beat(85.0), 30 * 126 / 60, delta=0.15)   # 32-beat spans stay right
+
     def test_tinted_lifts_are_split_off(self):
         from festival_od.video.signals import VideoConfig, _split_lifts
         cfg = VideoConfig()

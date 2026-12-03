@@ -51,7 +51,8 @@ python3 -m festival_od.video extract recording.mp4 --config festival_od/video/vi
 python3 -m festival_od song.mid --track "PART GUITAR"
 ```
 `--bpm auto` fits a beat grid to the beat lines visible in the recording (it works even if only some lines are
-visible). Check the printed "Beat grid" line. For tempo changes use `--tempo-map map.json`
+visible). Check the printed "Beat grid" line. When the tempo changes it fits a tempo map instead (printed as
+"Tempo changes, using a tempo map"). To set the tempo by hand use `--tempo-map map.json`
 (`[[video_time_s, bpm], ...]`). `--song-start` sets the video time of beat 0 (default: the first note). For
 debugging: `--dump-signals signals.csv`, `--plot plot.png`.
 

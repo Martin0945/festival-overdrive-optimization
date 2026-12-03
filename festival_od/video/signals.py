@@ -506,6 +506,71 @@ def tempo_drift(lines: Sequence[float], grid: dict, win_s: float = 20.0, step_s:
     return out
 
 
+def number_beat_lines(lines: Sequence[float], grid: dict, win_s: float = 20.0, tol: float = 0.15,
+                      block_gap_s: float = 4.0):
+    """Give every beat line its beat number when the tempo changes. Lines closer than `block_gap_s` form a block;
+    within a block each line is counted from its neighbour with the local period (grid fit of the `win_s` around
+    it), lines more than `tol` of a beat off are dropped (spurious). A block starts at the line that sits best on its
+    local grid; the beats across a gap (break) are rounded with the mean local period. -> (times, beat numbers)."""
+    x = np.sort(np.asarray(lines, dtype=np.float64))
+    p0 = grid["period"]
+
+    def local(t):
+        w = x[(x >= t - win_s / 2) & (x < t + win_s / 2)]
+        g = fit_beat_grid(w, 0.9 * p0, 1.1 * p0) if len(w) >= 8 else None
+        return g if g and g["strength"] >= 0.5 else dict(period=p0, phase=grid["phase"])
+
+    blocks = np.split(x, np.where(np.diff(x) > block_gap_s)[0] + 1)
+    ts, ks = [], []
+    for blk in blocks:
+        if len(blk) < 4:
+            continue
+        g = local(float(np.median(blk)))
+        res = np.abs((blk - g["phase"]) / g["period"] - np.round((blk - g["phase"]) / g["period"]))
+        s = int(np.argmin(res))
+        bt, bk = [blk[s]], [0.0]
+        for step in (1, -1):                           # walk forward, then backward from the start line
+            last_t, last_k = blk[s], 0.0
+            for i in range(s + step, len(blk) if step > 0 else -1, step):
+                d = (blk[i] - last_t) / local(blk[i])["period"]
+                n = round(d)
+                if n != 0 and abs(d - n) < tol:
+                    last_t, last_k = blk[i], last_k + n
+                    bt.append(blk[i])
+                    bk.append(last_k)
+        o = np.argsort(bt)
+        bt, bk = np.array(bt)[o], np.array(bk)[o]
+        bk -= bk[0]
+        if ts:                                         # beats across the gap from the mean local period
+            p = 0.5 * (local(ts[-1][-1])["period"] + local(bt[0])["period"])
+            bk += ks[-1][-1] + round((bt[0] - ts[-1][-1]) / p)
+        ts.append(bt)
+        ks.append(bk)
+    if not ts:
+        return np.array([]), np.array([])
+    return np.concatenate(ts), np.concatenate(ks)
+
+
+def fit_tempo_map(lines: Sequence[float], grid: dict, knot_s: float = 10.0, merge: float = 0.01):
+    """Tempo map for a song whose tempo changes: numbered beat lines (`number_beat_lines`) fitted by a continuous
+    piecewise-linear beats(t) with a knot every `knot_s`; neighbouring pieces whose tempo differs by less than
+    `merge` are joined and the fit repeated. -> [(video time s, bpm)] or None (too few lines)."""
+    t, k = number_beat_lines(lines, grid)
+    if len(t) < 8:
+        return None
+    knots = list(np.arange(t[0] + knot_s, t[-1] - knot_s / 2, knot_s))
+    while True:
+        a = np.column_stack([np.ones_like(t), t - t[0]] + [np.maximum(0.0, t - c) for c in knots])
+        coef = np.linalg.lstsq(a, k, rcond=None)[0]
+        slopes = np.cumsum(coef[1:])                   # beats per second of each piece
+        bpm = 60.0 * slopes
+        diff = np.abs(np.diff(bpm)) / bpm[:-1]
+        if not len(knots) or diff.min() >= merge:
+            break
+        knots.pop(int(np.argmin(diff)))
+    return [(float(t[0]), float(bpm[0]))] + [(float(c), float(b)) for c, b in zip(knots, bpm[1:])]
+
+
 # ------------------------------------------------------------------ chart
 def make_beat_fn(tempo_map: Sequence[Tuple[float, float]], t0: float):
     """tempo_map: [(time_s, bpm), ...] -> beats(t) measured from t0 (piecewise linear)."""

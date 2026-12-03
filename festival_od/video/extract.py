@@ -6,8 +6,8 @@ from typing import Callable, Optional, Tuple
 
 import numpy as np
 
-from .signals import (VideoConfig, detect_events, build_chart, detect_beat_lines, fit_beat_grid, song_states,
-                      tempo_drift)
+from .signals import (VideoConfig, detect_events, build_chart, detect_beat_lines, fit_beat_grid, fit_tempo_map,
+                      song_states, tempo_drift)
 
 
 def fmt_video_time(sec: float) -> str:
@@ -57,8 +57,14 @@ def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Opti
     elif str(bpm).lower() == "auto":
         if not grid:
             raise ValueError("--bpm auto needs a beat grid, which could not be found. Pass the BPM explicitly.")
-        log(f"Using tempo {grid['bpm']:.2f} BPM from the beat lines")
-        tempo_map = [(0.0, grid["bpm"])]
+        drift = tempo_drift(beat_lines, grid)
+        tempo_map = fit_tempo_map(beat_lines, grid) if drift else None
+        if tempo_map and len(tempo_map) > 1:
+            log("Tempo changes, using a tempo map from the beat lines: " + ", ".join(
+                f"{fmt_video_time(t)} {b:.1f} BPM" for t, b in tempo_map))
+        else:
+            tempo_map = [(0.0, grid["bpm"])]
+            log(f"Using tempo {grid['bpm']:.2f} BPM from the beat lines")
     else:
         tempo_map = [(0.0, float(bpm))]
     chart = build_chart(events, tempo_map, timesig, cfg, song_start)
@@ -89,9 +95,13 @@ def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Opti
     def warn(msg):
         chart.warnings.append(msg)
         log(msg)
-    drift = tempo_drift(beat_lines, grid) if grid and not tempo_map_file else []
-    if drift:
-        warn(tempo_warning(drift, grid["bpm"]))
+    if len(tempo_map) > 1:
+        chart.tempo_note = ("Tempo map from the beat lines: "
+                            + ", ".join(f"{fmt_video_time(t)} {b:.1f} BPM" for t, b in tempo_map))
+    elif grid and not tempo_map_file:
+        drift = tempo_drift(beat_lines, grid)
+        if drift:
+            warn(tempo_warning(drift, grid["bpm"]))
     if lost:
         warn(f"WARNING: phrase {', '.join(map(str, lost))} did not fill the Overdrive bar - a glowing note was missed, "
              f"so the phrase is shorter than in the game (or missing). The plan is probably wrong: record the song "
@@ -113,7 +123,7 @@ def tempo_warning(drift, bpm: float) -> str:
                       + (f"-{hi:.0f}" if round(hi) != round(lo) else "") + " BPM)" for a, b, lo, hi in spans)
     return (f"WARNING: the tempo is not constant: {bpm:.1f} BPM overall, but the beat lines in video {where} follow "
             f"another tempo. Overdrive lasts 32 beats, so its length in seconds is off there and the plan may be "
-            f"inaccurate (a tempo map is not supported yet).")
+            f"inaccurate (--bpm auto fits a tempo map instead).")
 
 
 def phrase_bar(t, bar, end_s, before_s=0.4, after_s=(0.2, 1.5)):

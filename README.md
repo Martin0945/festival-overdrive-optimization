@@ -52,7 +52,9 @@ of every phrase – count the white notes between the red lines and compare with
 The game rules live in `festival_od/config.json`. `CLAUDE.md` lists which values were measured in game and how.
 On two songs (Tap Vocals) the predicted score was within about ±2 % of the real one.
 
-Limitations: constant tempo only; lane positions are set for 1920×1080 solo play; point values are calibrated on
+Tempo changes are followed by a tempo map fitted to the beat lines.
+
+Limitations: lane positions are set for 1920×1080 solo play; point values are calibrated on
 Tap Vocals.
 
 ## Tests
