@@ -185,10 +185,14 @@ def run_song(a):
     travel = measure_travel(a, cfg, events)
     if travel:
         summary.append(travel)
+    good = bool(stats) and stats["total"] == n_notes and not any(w.startswith("WARNING") for w in warnings)
+    captures, msg = tidy_captures(a, plan, good)
+    if msg:
+        summary.append(msg)
     print("\n" + "\n".join(summary + [""] * bool(warnings) + warnings))      # activations: see the overlay
     head = f"{label(info)}   [{video}]" if info else video
     with open(plan, "w", encoding="utf-8") as f:
-        f.write("\n".join([head] + summary + [""] * bool(warnings) + warnings) + "\n")
+        f.write("\n".join([head] + summary + [""] * bool(warnings) + warnings + [captures] * bool(captures)) + "\n")
     write_overlay(os.path.join(out, "overlay.json"), chart, rules, res, a.horizon, info)
     write_overlay(os.path.join(out, "overlay_safe.json"), chart, rules, res_safe, a.horizon, info, safe)
     write_overlay(os.path.join(out, "overlay_robust.json"), chart, rules, res_rob, a.horizon, info)
@@ -205,6 +209,38 @@ def run_song(a):
     print(f"  Windows:  .\\overlay.cmd {name}{extra}   (double-click overlay.cmd = the newest song)")
     print("  Options can be appended, e.g. -NoSound, -CountEvery 3, -OdKey LShiftKey")
     return 0
+
+
+CAPTURES = "Learn captures: "
+
+
+def tidy_captures(a, plan, good):
+    """The overlay -Learn captures (.fcap, ~40-50 MB each) behind a song folder, listed in its plan.txt. After a good
+    analysis of a -Learn capture (the results screen matches, no warning) the older ones of this song are deleted;
+    otherwise they are kept (an earlier take may be the better one). -> (line for plan.txt or None, message or None)"""
+    from .video.source import FCAP_EXT, open_source
+    old = []
+    if os.path.isfile(plan):
+        with open(plan, encoding="utf-8") as f:
+            for line in f:
+                if line.startswith(CAPTURES):
+                    old = [x.strip() for x in line[len(CAPTURES):].split(",") if x.strip()]
+    me = os.path.basename(a.chart)
+    learn = a.chart.lower().endswith(FCAP_EXT) and open_source(a.chart).header.get("mode") == "learn"
+    keep, msg = [x for x in old if x != me], None
+    if learn and keep:
+        if good:
+            folder = os.path.dirname(os.path.abspath(a.chart))
+            gone = [x for x in keep if x.lower().endswith(FCAP_EXT) and os.path.isfile(os.path.join(folder, x))]
+            for x in gone:
+                os.remove(os.path.join(folder, x))
+            keep = []
+            if gone:
+                msg = f"Deleted the older captures of this song: {', '.join(gone)}"
+        else:
+            msg = f"Older captures of this song kept (this take was not checked or has a warning): {', '.join(keep)}"
+    names = keep + [me] * learn
+    return (CAPTURES + ", ".join(names) if names else None), msg
 
 
 def measure_travel(a, cfg, events, min_presses=30):

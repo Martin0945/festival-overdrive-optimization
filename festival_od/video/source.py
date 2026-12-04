@@ -58,10 +58,12 @@ def crop_region(frame: np.ndarray, r: dict) -> np.ndarray:
 class FcapWriter:
     """Python writer (the converter and the tests; the overlay writes the same format from C#)."""
 
-    def __init__(self, path: str, regions: Sequence[dict], width: int = 1920, height: int = 1080):
+    def __init__(self, path: str, regions: Sequence[dict], width: int = 1920, height: int = 1080,
+                 extra: Optional[dict] = None):
         self.regions = {r["id"]: r for r in regions}
         self.f = gzip.open(path, "wb", compresslevel=1)
-        head = {"format": "fodcap", "version": 1, "width": width, "height": height, "regions": list(regions)}
+        head = {"format": "fodcap", "version": 1, "width": width, "height": height, **(extra or {}),
+                "regions": list(regions)}
         self.f.write((json.dumps(head) + "\n").encode())
 
     def write(self, rid: int, t: float, data: np.ndarray) -> None:

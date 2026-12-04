@@ -442,6 +442,36 @@ class LiveCapture(unittest.TestCase):
             self.assertTrue(np.array_equal(src.frame_at(5 / FPS)[201, 40:360], frames[5][1][201, 40:360]))
             self.assertIsNone(src.frame_at(1.0))
 
+    def test_good_learn_take_deletes_the_older_captures_of_the_song(self):
+        from types import SimpleNamespace
+        from festival_od.__main__ import tidy_captures
+        from festival_od.video.source import FcapWriter
+        with tempfile.TemporaryDirectory() as d:
+            def capture(name, mode):
+                p = os.path.join(d, name)
+                with FcapWriter(p, self.REGIONS[:1], W, H, {"mode": mode}) as w:
+                    w.write(0, 0.0, np.zeros((3, 320, 3), np.uint8))
+                return p
+            plan = os.path.join(d, "plan.txt")
+            for name in ("old.fcap", "bad.fcap", "good.fcap"):
+                capture(name, "learn")
+            capture("play.fcap", "play")
+            with open(plan, "w") as f:
+                f.write("Song   [old.fcap]\nNotes: 10\nLearn captures: old.fcap\n")
+            line, msg = tidy_captures(SimpleNamespace(chart=os.path.join(d, "bad.fcap")), plan, good=False)
+            self.assertEqual(line, "Learn captures: old.fcap, bad.fcap")      # a failed take keeps them all
+            self.assertTrue(os.path.isfile(os.path.join(d, "old.fcap")))
+            with open(plan, "w") as f:
+                f.write(f"Song   [bad.fcap]\n{line}\n")
+            line, msg = tidy_captures(SimpleNamespace(chart=os.path.join(d, "good.fcap")), plan, good=True)
+            self.assertEqual(line, "Learn captures: good.fcap")
+            self.assertEqual(sorted(os.listdir(d)), ["good.fcap", "plan.txt", "play.fcap"])
+            with open(plan, "w") as f:
+                f.write(f"Song   [good.fcap]\n{line}\n")
+            line, msg = tidy_captures(SimpleNamespace(chart=os.path.join(d, "play.fcap")), plan, good=True)
+            self.assertEqual(line, "Learn captures: good.fcap")                # not a -Learn take: list kept as is
+            self.assertTrue(os.path.isfile(os.path.join(d, "good.fcap")))
+
     def test_cut_off_capture_keeps_the_frames_before_the_cut(self):
         # the overlay's window closed during a take: the gzip stream is never finished
         from festival_od.video.source import FcapSource

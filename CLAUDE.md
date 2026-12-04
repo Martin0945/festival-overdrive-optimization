@@ -8,7 +8,9 @@ from a `.mid`/`.chart` supplied by the user or from extraction of the user's own
 Find where to activate Overdrive for the highest score: video → chart → DP optimizer → overlay cues while playing.
 - `python3 -m festival_od data/SONG.mp4 [--timesig 3/4] [--name X] [--debug]` → `songs/TITLE_INSTRUMENT/`
   (overlay.json, plan.txt; `--debug` adds chart.mid, events.csv, phrases.png). With a `.mid`/`.chart` it only optimizes.
-  A live capture `data/live_*.fcap` (overlay `-Learn`) is analysed the same way.
+  A live capture `data/live_*.fcap` (overlay `-Learn`) is analysed the same way. plan.txt lists the song's `-Learn`
+  captures (`Learn captures:`); a good take (results screen matches, no WARNING) deletes the older ones
+  (`tidy_captures`), a failed take keeps them. Plan-run (`-Log`) and `-CaptureTest` captures are never deleted.
 - Two plans per song: `overlay.json` = highest score, `overlay_safe.json` = **safe plan** (`safe_spots` in
   optimizer.py): activations only while a long note is held (≥ 0.2 s from its ends and from other notes) or on the
   first note after a gap of ≥ `--safe-pause` s (default 0.5, any gap between notes, not only breaks) – the
@@ -22,7 +24,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
 - Overlay: `sh overlay.sh SONG` (WSL) or `.\overlay.cmd SONG` (no name = newest), `-Safe` / `-Robust` = those plans. F8 get
   ready, F10 close (report). A hold activation is cued at its target time ("press SPACE while holding ...");
   activating during a hold is the user's practice, its exact scoring (hold ticks after the press doubled) is assumed.
-- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (39 tests, all pass).
+- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (40 tests, all pass).
 - Environment: Windows + WSL; OpenCV runs via `wsl -e python3` (`opencv-python-headless numpy`). Videos in `data/`,
   outputs in `songs/` – both git-ignored. Nothing is generated per song; debug files only behind `--debug`.
 

@@ -40,6 +40,8 @@ Built as a fun side project using Claude Code.
    in the lobby or during the countdown, play it as for a recording, open STATS on the results screen, then F10.
    The overlay records only a few strips of the screen (about 40 MB, `data/live_*.fcap`) and runs step 2 on them.
    Your key presses also measure how long a note takes to the hit line, for the screen sync (`songs/settings.json`).
+   Learning a song again keeps the older takes until a new one passes the checks (note count matches the results
+   screen, no warning); then the older takes of that song are deleted.
    `.\overlay.cmd -CaptureTest` records 30 s and prints the capture rate (run it while the game is on screen).
 3. Start the overlay with the shared launcher and the song name (the exact command is printed at the end of step 2):
    ```bash
