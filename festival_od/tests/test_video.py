@@ -281,6 +281,15 @@ class VideoExtraction(unittest.TestCase):
         self.assertEqual(len(ps), 2)
         self.assertAlmostEqual(ps[1][0], 1.62, delta=0.02)
 
+    def test_capture_stall_does_not_split_a_hold(self):
+        from festival_od.video.signals import detect_pulses
+        t = np.arange(0, 3, 1 / 50)                            # live capture in game: ~50 fps ...
+        t = t[(t < 1.2) | (t > 1.27)]                          # ... that stalled for 70 ms during a hold
+        s = np.where((t >= 1.0) & (t < 1.6), 100.0, 0.0)
+        (rise, fall, _, _, _), = detect_pulses(t, s, 50.0, 20.0, 0.03, 0.4)
+        self.assertAlmostEqual(rise, 1.0, delta=0.03)
+        self.assertAlmostEqual(fall, 1.6, delta=0.03)
+
     def test_one_phrase_with_long_holds_and_pale_note(self):
         from festival_od.video.signals import Event
         bpm = 156.0
@@ -393,6 +402,82 @@ class VideoExtraction(unittest.TestCase):
             png = os.path.join(d, "g.png")
             self.assertEqual(save_frame(vp, png, 1.5, cfg), (W, H))
             self.assertTrue(os.path.getsize(png) > 0)
+
+
+class LiveCapture(unittest.TestCase):
+    """.fcap files (overlay screen capture): written strips come back as the same pixels of a full-size frame."""
+    REGIONS = [{"id": 0, "name": "scan", "y0": 199, "y1": 202, "x0": 40, "x1": 360, "step": 1},
+               {"id": 3, "name": "slow", "y0": 10, "y1": 30, "x0": 0, "x1": 100, "step": 5}]
+
+    def write(self, d, frames, keys=()):
+        from festival_od.video.source import FcapWriter, crop_region
+        path = os.path.join(d, "t.fcap")
+        with FcapWriter(path, self.REGIONS, W, H) as w:
+            for i, (t, img) in enumerate(frames):
+                w.write(0, t, crop_region(img, self.REGIONS[0]))
+                if i % 4 == 0:
+                    w.write(3, t, crop_region(img, self.REGIONS[1]))
+            for k in keys:
+                w.key(*k)
+        return path
+
+    def test_roundtrip_canvas_and_slow_regions(self):
+        from festival_od.video.source import FcapSource
+        rng = np.random.default_rng(1)
+        frames = [(i / FPS, rng.integers(0, 255, (H, W, 3), dtype=np.uint8)) for i in range(10)]
+        with tempfile.TemporaryDirectory() as d:
+            src = FcapSource(self.write(d, frames, [(0.05, 68, True)]))
+            self.assertEqual(src.frame_count, 10)
+            self.assertAlmostEqual(src.fps, FPS, places=3)
+            self.assertEqual(src.keys, [(0.05, 68, True)])
+            got = [(t, f.copy()) for t, f in src.frames()]
+            self.assertEqual(len(got), 10)
+            for i, (t, f) in enumerate(got):
+                self.assertAlmostEqual(t, frames[i][0])
+                self.assertTrue(np.array_equal(f[199:202, 40:360], frames[i][1][199:202, 40:360]))
+                src_slow = frames[i - i % 4][1]              # the slow strip keeps its last record ...
+                self.assertTrue(np.array_equal(f[10, 0:100], src_slow[10, 0:100]))
+                self.assertTrue(np.array_equal(f[14, 0:100], src_slow[10, 0:100]))   # ... and repeats each row
+                self.assertTrue(np.array_equal(f[15, 0:100], src_slow[15, 0:100]))
+            self.assertTrue(np.array_equal(src.frame_at(5 / FPS)[201, 40:360], frames[5][1][201, 40:360]))
+            self.assertIsNone(src.frame_at(1.0))
+
+    def test_cut_off_capture_keeps_the_frames_before_the_cut(self):
+        # the overlay's window closed during a take: the gzip stream is never finished
+        from festival_od.video.source import FcapSource
+        rng = np.random.default_rng(2)
+        frames = [(i / FPS, rng.integers(0, 255, (H, W, 3), dtype=np.uint8)) for i in range(60)]
+        with tempfile.TemporaryDirectory() as d:
+            path = self.write(d, frames)
+            with open(path, "rb") as f:
+                data = f.read()
+            with open(path, "wb") as f:
+                f.write(data[:len(data) * 6 // 10])
+            src = FcapSource(path)
+            self.assertTrue(20 <= src.frame_count < 60, src.frame_count)
+            for i, (t, f) in enumerate(src.frames()):
+                self.assertTrue(np.array_equal(f[199:202, 40:360], frames[i][1][199:202, 40:360]))
+
+    def test_chart_from_capture_matches_the_video(self):
+        from festival_od.video.capture import read_colors
+        cfg = VideoConfig(scan_y=SCAN_Y, lanes=LANES, hi_threshold=60, lo_threshold=20,
+                          fall_fraction=0.25, color_half_width=8, phrase_gap_beats=6.0)
+        frames = [(i / FPS, render(i / FPS)) for i in range(int(6.5 * FPS))]
+        with tempfile.TemporaryDirectory() as d:
+            t, cols, wide, _ = read_colors(self.write(d, frames), cfg, progress=False)
+        self.assertTrue(np.array_equal(cols, np.array([sample_frame(f, cfg) for _, f in frames])))
+        ev, _ = detect_events(t, cols, cfg, wide)
+        self.assertEqual(len(ev), len(TRUTH))
+
+    def test_press_offset(self):
+        from festival_od.video.signals import Event
+        from festival_od.video.source import press_offset
+        ev = [Event(1.0 + 0.5 * i, 1.05 + 0.5 * i, i % 2, 0.0) for i in range(40)]
+        keys = [(e.time + 0.41 + (0.01 if i % 3 else -0.01), 68 + 2 * e.lane, True) for i, e in enumerate(ev)]
+        keys += [(k[0] + 0.05, k[1], False) for k in keys]          # releases are ignored
+        off, n = press_offset(ev, keys, [68, 70])
+        self.assertEqual(n, 40)
+        self.assertAlmostEqual(off, 0.42, places=3)
 
 
 if __name__ == "__main__":

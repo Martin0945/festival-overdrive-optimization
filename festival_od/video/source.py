@@ -1,0 +1,292 @@
+"""Image sources: a screen recording (OpenCV) or a live capture file (.fcap) written by the overlay.
+
+A .fcap holds only a few strips of the screen (the scan row, the hit-line rings, the Overdrive bar, the HUD text ...),
+each at its own rate. Its frames are a full-size canvas into which the latest record of every strip is pasted, so the
+detection code reads the same pixels as from a video.
+
+File format (gzip): one JSON header line {"format": "fodcap", "version": 1, "width", "height", "regions": [...]},
+each region {"id", "name", "y0", "y1", "x0", "x1", "step"} (rows y0, y0+step, ... < y1; columns x0 .. x1-1), then
+records: <u8 id><f64 time s> + the region's BGR bytes (rows x width x 3); id 255 = a key: <u16 virtual key><u8 down>.
+"""
+from __future__ import annotations
+
+import bisect
+import gzip
+import json
+import struct
+import zlib
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+FCAP_EXT = ".fcap"
+KEY_ID = 255
+_HEAD = struct.Struct("<Bd")
+_KEY = struct.Struct("<HB")
+
+
+def read_gzip(path: str) -> bytes:
+    """The decompressed bytes, also of a file whose gzip stream was cut off (the overlay's window was closed during a
+    take, so the stream was never finished): everything before the cut is kept, gzip.open would raise EOFError."""
+    out, d = [], zlib.decompressobj(16 + zlib.MAX_WBITS)
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            while chunk:
+                try:
+                    out.append(d.decompress(chunk))
+                except zlib.error:                      # damaged data at the cut: keep what came before
+                    return b"".join(out)
+                if not d.eof:
+                    break
+                chunk = d.unused_data                   # a second gzip member (concatenated files)
+                d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    return b"".join(out)
+
+
+def region_rows(r: dict) -> int:
+    return len(range(r["y0"], r["y1"], r.get("step", 1)))
+
+
+def region_shape(r: dict) -> Tuple[int, int, int]:
+    return region_rows(r), r["x1"] - r["x0"], 3
+
+
+def crop_region(frame: np.ndarray, r: dict) -> np.ndarray:
+    return frame[r["y0"]:r["y1"]:r.get("step", 1), r["x0"]:r["x1"]]
+
+
+class FcapWriter:
+    """Python writer (the converter and the tests; the overlay writes the same format from C#)."""
+
+    def __init__(self, path: str, regions: Sequence[dict], width: int = 1920, height: int = 1080):
+        self.regions = {r["id"]: r for r in regions}
+        self.f = gzip.open(path, "wb", compresslevel=1)
+        head = {"format": "fodcap", "version": 1, "width": width, "height": height, "regions": list(regions)}
+        self.f.write((json.dumps(head) + "\n").encode())
+
+    def write(self, rid: int, t: float, data: np.ndarray) -> None:
+        r = self.regions[rid]
+        data = np.ascontiguousarray(data, dtype=np.uint8)
+        if data.shape != region_shape(r):
+            raise ValueError(f"region {r['name']}: shape {data.shape}, expected {region_shape(r)}")
+        self.f.write(_HEAD.pack(rid, t) + data.tobytes())
+
+    def key(self, t: float, vk: int, down: bool) -> None:
+        self.f.write(_HEAD.pack(KEY_ID, t) + _KEY.pack(vk, int(down)))
+
+    def close(self) -> None:
+        self.f.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+class FcapSource:
+    """A live capture file. The clock is the "scan" region (one record per captured screen frame)."""
+    kind = "fcap"
+
+    def __init__(self, path: str):
+        raw = read_gzip(path)
+        nl = raw.find(b"\n")
+        if nl < 0:
+            raise IOError(f"{path}: no header (the capture was stopped right away?)")
+        head = json.loads(raw[:nl])
+        if head.get("format") != "fodcap":
+            raise IOError(f"Not a live capture file: {path}")
+        self.header = head
+        self.width, self.height = head["width"], head["height"]
+        self.regions: Dict[int, dict] = {r["id"]: r for r in head["regions"]}
+        times: Dict[int, List[float]] = {rid: [] for rid in self.regions}
+        offs: Dict[int, List[int]] = {rid: [] for rid in self.regions}
+        size = {rid: int(np.prod(region_shape(r))) for rid, r in self.regions.items()}
+        self.keys: List[Tuple[float, int, bool]] = []
+        pos, n = nl + 1, len(raw)
+        while pos + _HEAD.size <= n:
+            rid, t = _HEAD.unpack_from(raw, pos)
+            pos += _HEAD.size
+            if rid == KEY_ID:
+                if pos + _KEY.size > n:
+                    break
+                vk, down = _KEY.unpack_from(raw, pos)
+                self.keys.append((t, vk, bool(down)))
+                pos += _KEY.size
+                continue
+            if rid not in self.regions:
+                raise IOError(f"{path}: unknown region id {rid} at byte {pos}")
+            if pos + size[rid] > n:                     # cut off (the overlay was killed): drop the last record
+                break
+            times[rid].append(t)
+            offs[rid].append(pos)
+            pos += size[rid]
+        buf = np.frombuffer(raw, dtype=np.uint8)
+        self.times = {rid: np.asarray(v, dtype=np.float64) for rid, v in times.items()}
+        self.data = {rid: np.stack([buf[o:o + size[rid]].reshape(region_shape(self.regions[rid])) for o in offs[rid]])
+                     if offs[rid] else np.zeros((0,) + region_shape(self.regions[rid]), np.uint8)
+                     for rid in self.regions}
+        by_name = {r["name"]: rid for rid, r in self.regions.items()}
+        if "scan" not in by_name or not len(self.times[by_name["scan"]]):
+            raise IOError(f"{path}: no scan-row records")
+        self.clock = by_name["scan"]
+        t = self.times[self.clock]
+        self.fps = 1.0 / float(np.median(np.diff(t))) if len(t) > 1 else 60.0
+        self.duration = float(t.max())
+        self.frame_count = len(t)
+
+    def coverage(self, name: str) -> Optional[Tuple[float, float]]:
+        """(first, last) record time of a region, None if it has no records."""
+        for rid, r in self.regions.items():
+            if r["name"] == name and len(self.times[rid]):
+                return float(self.times[rid][0]), float(self.times[rid][-1])
+        return None
+
+    def _paste(self, canvas: np.ndarray, rid: int, k: int) -> None:
+        r, d = self.regions[rid], self.data[rid][k]
+        step = r.get("step", 1)
+        if step == 1:
+            canvas[r["y0"]:r["y1"], r["x0"]:r["x1"]] = d
+        else:                                           # repeat each row over its step (means/stds stay alike)
+            for i, y in enumerate(range(r["y0"], r["y1"], step)):
+                canvas[y:min(y + step, r["y1"]), r["x0"]:r["x1"]] = d[i]
+
+    def frames(self, start_s: float = 0.0, end_s: Optional[float] = None) -> Iterator[Tuple[float, np.ndarray]]:
+        """(time, frame) for every captured screen frame in [start_s, end_s]; the frame is ONE canvas updated in
+        place (copy it to keep it). Regions recorded more rarely keep their latest record."""
+        canvas = np.zeros((self.height, self.width, 3), np.uint8)
+        clock = self.times[self.clock]
+        nxt = {rid: 0 for rid in self.regions}
+        for i in range(bisect.bisect_left(clock, start_s - 1e-9), len(clock)):
+            t = clock[i]
+            if end_s is not None and t > end_s:
+                break
+            for rid, ts in self.times.items():
+                k = nxt[rid]
+                while k < len(ts) and ts[k] <= t + 1e-9:
+                    k += 1
+                if k != nxt[rid]:
+                    self._paste(canvas, rid, k - 1)
+                nxt[rid] = k
+            yield float(t), canvas
+
+    def frame_at(self, t: float) -> Optional[np.ndarray]:
+        """A new canvas with the latest record of every region at time t (None after the end)."""
+        if t > self.duration + 1e-9:
+            return None
+        canvas = np.zeros((self.height, self.width, 3), np.uint8)
+        for rid, ts in self.times.items():
+            k = bisect.bisect_right(ts, t + 1e-9)
+            if k:
+                self._paste(canvas, rid, k - 1)
+        return canvas
+
+    def close(self) -> None:
+        pass
+
+
+class VideoSource:
+    """A screen recording read with OpenCV."""
+    kind = "video"
+
+    def __init__(self, path: str):
+        import cv2
+        self.cv2 = cv2
+        self.cap = cv2.VideoCapture(path)
+        if not self.cap.isOpened():
+            raise IOError(f"Cannot open video: {path}")
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 60.0
+        self.frame_count = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        self.duration = self.frame_count / self.fps
+        self.first_index = 0
+
+    def frames(self, start_s: float = 0.0, end_s: Optional[float] = None) -> Iterator[Tuple[float, np.ndarray]]:
+        cv2, cap = self.cv2, self.cap
+        if start_s > 0:
+            cap.set(cv2.CAP_PROP_POS_MSEC, start_s * 1000.0)
+            self.first_index = int(round(cap.get(cv2.CAP_PROP_POS_FRAMES)))
+        else:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            self.first_index = 0
+        i = 0
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            yield cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0, frame
+            i += 1
+            if end_s is not None and (self.first_index + i) / self.fps >= end_s:
+                break
+
+    def frame_at(self, t: float) -> Optional[np.ndarray]:
+        self.cap.set(self.cv2.CAP_PROP_POS_MSEC, t * 1000.0)
+        ok, f = self.cap.read()
+        return f if ok else None
+
+    def close(self) -> None:
+        self.cap.release()
+
+
+_last_fcap: Dict[str, FcapSource] = {}
+
+
+def open_source(path: str):
+    """A video, or a live capture (the last one is kept in memory: it is read several times per analysis)."""
+    if not path.lower().endswith(FCAP_EXT):
+        return VideoSource(path)
+    if path not in _last_fcap:
+        _last_fcap.clear()
+        _last_fcap[path] = FcapSource(path)
+    return _last_fcap[path]
+
+
+def press_offset(events, keys, lane_vk: Sequence[int], guess: float = 0.4, window: float = 0.08):
+    """Key presses of a live capture against the notes on the scan row -> (median press - note time, presses matched).
+    That is the note's travel to the hit line plus the player's own timing: what the overlay's screen sync needs.
+    Each lane press takes the note of its lane nearest to `guess` before it, then again around the first median."""
+    lanes = {vk: i for i, vk in enumerate(lane_vk)}
+    by_lane: Dict[int, List[float]] = {}
+    for e in events:
+        if not getattr(e, "lift", False):
+            by_lane.setdefault(e.lane, []).append(e.time)
+    for v in by_lane.values():
+        v.sort()
+    presses = [(t, lanes[vk]) for t, vk, down in keys if down and vk in lanes]
+
+    def match(center, tol):
+        out = []
+        for t, lane in presses:
+            ts = by_lane.get(lane, [])
+            k = bisect.bisect_left(ts, t - center)
+            best = min((t - ts[j] for j in (k - 1, k) if 0 <= j < len(ts)), key=lambda d: abs(d - center), default=None)
+            if best is not None and abs(best - center) <= tol:
+                out.append(best)
+        return out
+    first = match(guess, 0.25)
+    if len(first) < 5:
+        return None, len(first)
+    final = match(float(np.median(first)), window)
+    return (float(np.median(final)) if final else None), len(final)
+
+
+def summary(path: str) -> str:
+    """Capture check (overlay -CaptureTest): frame rate, gaps, repeated frames, records per region."""
+    src = open_source(path)
+    if src.kind != "fcap":
+        return f"{path}: not a live capture"
+    t = src.times[src.clock]
+    scan = src.data[src.clock]
+    dt = np.diff(t) if len(t) > 1 else np.array([0.0])
+    same = int(sum(np.array_equal(scan[i], scan[i - 1]) for i in range(1, len(scan))))
+    lines = [f"{path}: {len(t)} frames in {t[-1] - t[0]:.1f} s = {src.fps:.1f} fps (median), "
+             f"longest gap {dt.max() * 1000:.0f} ms, gaps over 25 ms: {int((dt > 0.025).sum())}, "
+             f"scan row unchanged from the frame before: {same}",
+             "records: " + ", ".join(f"{r['name']} {len(src.times[rid])}" for rid, r in src.regions.items()),
+             f"key events: {len(src.keys)}"]
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    import sys
+    for p in sys.argv[1:]:
+        print(summary(p))

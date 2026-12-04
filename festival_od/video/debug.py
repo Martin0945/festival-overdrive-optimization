@@ -60,19 +60,14 @@ def phrase_image(video: str, cfg: VideoConfig, chart, events, path: str, margin_
     x0 = max(0, cfg.lanes[0][0] - 60)
     x1 = cfg.lanes[-1][1] + 60
     y0 = max(0, cfg.scan_y - cfg.scan_thickness // 2)
-    cap = cv2.VideoCapture(video)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 60.0
+    from .source import open_source
+    src = open_source(video)
+    fps = src.fps
     rows = {}                       # video time (same clock as capture.read_colors) -> scan row
-    while True:
-        ok = cap.grab()
-        if not ok:
-            break
-        t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
-        if any(a <= t <= b for a, b in wins):
-            ok, f = cap.retrieve()
-            if ok:
-                rows[t] = f[y0:y0 + cfg.scan_thickness, x0:x1].mean(axis=0).astype(np.uint8)
-    cap.release()
+    for a, b in wins:
+        for t, f in src.frames(max(0.0, a), b):
+            rows[t] = f[y0:y0 + cfg.scan_thickness, x0:x1].mean(axis=0).astype(np.uint8)
+    src.close()
     panels = []
     for n, ((a, b), p) in enumerate(zip(wins, info), 1):
         ks = [k for k in sorted(rows) if a <= k <= b]

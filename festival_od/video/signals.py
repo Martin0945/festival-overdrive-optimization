@@ -64,6 +64,11 @@ class VideoConfig:
     min_rings: int = 4                # this many rings visible = highway on screen
     state_margin_s: float = 0.3       # frames this close to a highway on/off change are ignored (fades)
     min_play_s: float = 2.0           # shorter highway intervals are ignored (flashes in the lobby)
+    # live capture (v0.6): screen strips the overlay records, [{"id", "name", "y0", "y1", "x0", "x1", "step",
+    # "fps" (0 = every frame), "when" ("always" / "highway" / "after_song"), "max_records"}]; see source.py
+    capture_regions: List[dict] = field(default_factory=list)
+    travel_s: float = 0.40            # a note needs this long from the scan row to the hit line (screen sync; measured
+                                      # on the presses of a live capture, see songs/settings.json)
 
     @classmethod
     def load(cls, path: str) -> "VideoConfig":
@@ -204,7 +209,7 @@ def lane_signal(colors: np.ndarray) -> np.ndarray:
 
 # ------------------------------------------------------------------ pulses
 def detect_pulses(t: np.ndarray, s: np.ndarray, hi: float, lo: float, min_pulse_s: float,
-                  fall_fraction: float = 0.4, line_peak_max: float = 90.0):
+                  fall_fraction: float = 0.4, line_peak_max: float = 90.0, min_gap_s: float = 0.25):
     """Pulses = notes/holds on the scan line, with linear sub-frame interpolation of both edges.
 
     Start: the signal crosses `hi` (or jumps up by `hi` in one frame). End: it drops below
@@ -213,9 +218,11 @@ def detect_pulses(t: np.ndarray, s: np.ndarray, hi: float, lo: float, min_pulse_
     Short pulses (< min_pulse_s) are dropped unless strong (beat lines are short AND weak).
     Returns (rise, fall, first_frame, end_frame, peak) tuples."""
     n, out, k = len(s), [], 0
-    # frames may be missing (breaks / pauses cut out): a pulse never spans or interpolates across such a gap
+    # frames may be missing (breaks / pauses cut out): a pulse never spans or interpolates across such a gap.
+    # A short stall (a live capture lost ~70 ms every ~5 s in game) is not a gap: it split holds in two notes.
     dts = np.diff(t)
-    gap_after = np.append(dts > 3 * float(np.median(dts)), True) if n > 1 else np.array([True] * n)
+    gap = max(3 * float(np.median(dts)), min_gap_s) if n > 1 else 0.0
+    gap_after = np.append(dts > gap, True) if n > 1 else np.array([True] * n)
     while k < n:
         first = k == 0 or gap_after[k - 1]
         if not (s[k] >= hi and (first or s[k - 1] < hi or s[k] - s[k - 1] >= hi)):

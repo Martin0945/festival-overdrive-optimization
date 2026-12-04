@@ -15,7 +15,8 @@ Built as a fun side project using Claude Code.
 
 ## Requirements
 - Python 3.8+ (Linux/WSL). For video extraction: `pip install opencv-python-headless numpy`
-- Overlay: Windows PowerShell 5.1 (ships with Windows). The game must run in *Windowed Fullscreen* mode.
+- Overlay: Windows PowerShell 5.1 (ships with Windows), Windows 10 2004 or newer. The game must run in *Windowed
+  Fullscreen* mode at 1920×1080.
 
 ## A new song
 1. Record a run of the song (1920×1080, 60 fps, solo, **do not activate Overdrive**). Complete every phrase and
@@ -34,19 +35,26 @@ Built as a fun side project using Claude Code.
    results screen and you open the details (STATS panel with "Total notes"), the note count is checked
    automatically; otherwise compare the printed number of notes, chords and phrases with the game. Lead and drums use a 4x multiplier; Lead has its own point values (`instruments` in config.json; drums not measured yet). Options: `--timesig 3/4` (measure numbers only), `--bpm 120` (instead of the automatic
    tempo), `--name`, `--debug`, `--safe-pause 1` (gap that counts as a pause for the safe plan, default 0.5 s).
+
+   **Without a video (live capture):** `.\overlay.cmd -Learn` (or `sh overlay.sh -Learn`), start the song, press F8
+   in the lobby or during the countdown, play it as for a recording, open STATS on the results screen, then F10.
+   The overlay records only a few strips of the screen (about 40 MB, `data/live_*.fcap`) and runs step 2 on them.
+   Your key presses also measure how long a note takes to the hit line, for the screen sync (`songs/settings.json`).
+   `.\overlay.cmd -CaptureTest` records 30 s and prints the capture rate (run it while the game is on screen).
 3. Start the overlay with the shared launcher and the song name (the exact command is printed at the end of step 2):
    ```bash
    sh overlay.sh beanie_tap_vocals   # from WSL
    ```
    or `.\overlay.cmd beanie_tap_vocals` in Windows. Without a name (or by double-clicking `overlay.cmd`) the newest song is used;
    an unknown name lists the available songs. F8 = get ready (before the song), F10 = close. The overlay syncs to
-   your key presses on D F J K L. `-Safe` uses the **safe plan**: Overdrive is activated only while you hold a long
+   the notes it sees on the screen (with `-NoCapture`, or when the screen cannot be read, to your key presses on
+   D F J K L). `-Safe` uses the **safe plan**: Overdrive is activated only while you hold a long
    note or on the first note after a pause between notes, never in the middle of a fast passage (unless the bar is
    full and the next phrase would be wasted before a calm moment comes). It usually scores
    a little less; plan.txt shows how much. `-Robust` uses the **robust plan**: it still works when your Overdrive
    press is up to 50 ms early or late (`--robust-ms` when analysing), where the best plan may lose a note at the
    end of a window. Other options: `-NoSound`, `-CountEvery 3`, `-CountClicks`, `-WarnS`,
-   `-AudioLeadMs`, `-Volume`, `-OdKey LShiftKey`, `-X`/`-Y`, `-Log`.
+   `-AudioLeadMs`, `-Volume`, `-OdKey LShiftKey`, `-X`/`-Y`, `-Log` (also keeps the screen strips in `data/`).
    After F10 the console shows whether every Overdrive activation of the last try was pressed on time.
 
 **Debug files** are written only with `--debug`: `events.csv` (every detected note) and `phrases.png` (a "time image"

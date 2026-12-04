@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import sys
 
@@ -7,7 +8,7 @@ from .parsers import load_chart, list_midi_tracks
 from .optimizer import Optimizer, safe_spots
 
 
-VIDEO_EXT = (".mp4", ".mkv", ".mov", ".avi", ".webm")
+VIDEO_EXT = (".mp4", ".mkv", ".mov", ".avi", ".webm", ".fcap")      # .fcap = live capture by the overlay
 PKG_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR = os.path.dirname(PKG_DIR)
 
@@ -181,6 +182,9 @@ def run_song(a):
                             + ("notes were not detected." if n_notes < stats["total"] else "extra notes were detected."))
     else:
         summary.append(f"Note count not checked: {why}.")
+    travel = measure_travel(a, cfg, events)
+    if travel:
+        summary.append(travel)
     print("\n" + "\n".join(summary + [""] * bool(warnings) + warnings))      # activations: see the overlay
     head = f"{label(info)}   [{video}]" if info else video
     with open(plan, "w", encoding="utf-8") as f:
@@ -201,6 +205,38 @@ def run_song(a):
     print(f"  Windows:  .\\overlay.cmd {name}{extra}   (double-click overlay.cmd = the newest song)")
     print("  Options can be appended, e.g. -NoSound, -CountEvery 3, -OdKey LShiftKey")
     return 0
+
+
+def measure_travel(a, cfg, events, min_presses=30):
+    """Live capture with key presses: the note travel scan row -> hit line for the overlay's screen sync, saved to
+    songs/settings.json (the overlay reads it there). -> a summary line, or None."""
+    from .video.source import FCAP_EXT, open_source, press_offset
+    if not a.chart.lower().endswith(FCAP_EXT):
+        return None
+    src = open_source(a.chart)
+    lane_vk = src.header.get("lane_vk")
+    if not lane_vk or not src.keys:
+        return None
+    off, n = press_offset(events, src.keys, lane_vk, cfg.travel_s)
+    if off is None or n < min_presses:
+        return f"Key presses: only {n} matched the notes, the note travel for the screen sync is not measured."
+    if src.header.get("mode") != "learn":
+        # a run with a plan (overlay -Log) follows the overlay's cues; captures before v0.6's shared clock even had
+        # the keys on another clock. Only a -Learn take sets the travel every song uses.
+        return (f"Key presses: {n} matched; a note is pressed {off * 1000:.0f} ms after it crosses the scan row "
+                f"(not saved: only an overlay -Learn capture sets the note travel)")
+    path = os.path.join(a.out_dir, "settings.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            settings = json.load(f)
+    except (OSError, ValueError):
+        settings = {}
+    old = settings.get("travel_s", cfg.travel_s)
+    settings.update(travel_s=round(off, 4), travel_from=os.path.basename(a.chart), travel_presses=n)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(settings, f, indent=2)
+    return (f"Key presses: {n} matched; a note is pressed {off * 1000:.0f} ms after it crosses the scan row "
+            f"(was {old * 1000:.0f} ms) - saved for the screen sync in {os.path.relpath(path)}")
 
 
 def write_overlay(path, chart, rules, res, horizon=None, info=None, safe=None):

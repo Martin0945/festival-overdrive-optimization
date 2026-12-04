@@ -8,6 +8,7 @@ from a `.mid`/`.chart` supplied by the user or from extraction of the user's own
 Find where to activate Overdrive for the highest score: video → chart → DP optimizer → overlay cues while playing.
 - `python3 -m festival_od data/SONG.mp4 [--timesig 3/4] [--name X] [--debug]` → `songs/TITLE_INSTRUMENT/`
   (overlay.json, plan.txt; `--debug` adds chart.mid, events.csv, phrases.png). With a `.mid`/`.chart` it only optimizes.
+  A live capture `data/live_*.fcap` (overlay `-Learn`) is analysed the same way.
 - Two plans per song: `overlay.json` = highest score, `overlay_safe.json` = **safe plan** (`safe_spots` in
   optimizer.py): activations only while a long note is held (≥ 0.2 s from its ends and from other notes) or on the
   first note after a gap of ≥ `--safe-pause` s (default 0.5, any gap between notes, not only breaks) – the
@@ -21,7 +22,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
 - Overlay: `sh overlay.sh SONG` (WSL) or `.\overlay.cmd SONG` (no name = newest), `-Safe` / `-Robust` = those plans. F8 get
   ready, F10 close (report). A hold activation is cued at its target time ("press SPACE while holding ...");
   activating during a hold is the user's practice, its exact scoring (hold ticks after the press doubled) is assumed.
-- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (34 tests, all pass).
+- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (39 tests, all pass).
 - Environment: Windows + WSL; OpenCV runs via `wsl -e python3` (`opencv-python-headless numpy`). Videos in `data/`,
   outputs in `songs/` – both git-ignored. Nothing is generated per song; debug files only behind `--debug`.
 
@@ -31,7 +32,11 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   note, window end at a note, earliest moment), `__main__.py` (CLI, whole pipeline).
 - `video/`: `extract.py` (video → Chart), `signals.py` (detection, song states, lifts, chart building, tempo check),
   `hud.py` + `ocr.ps1` (song name and results screen via Windows OCR), `capture.py`, `midiwriter.py`, `debug.py`,
-  `calibrate.py`, `video_config.json`.
+  `calibrate.py`, `video_config.json`, `source.py` (image source: video or `.fcap`; `press_offset`), `tofcap.py`
+  (video → `.fcap` with the live strips, to check the live pipeline without the game).
+- `screencap.cs` – live capture for the overlay (v0.6): DXGI Desktop Duplication (GDI BitBlt fallback, ~7 fps, only
+  for emergencies), `Recorder` (strips → gzip `.fcap`, keys too), `LiveOnsets` (notes on the scan row for the sync).
+  Compiled together with overlay.ps1's C# in one Add-Type (the using lines are merged).
 - `overlay.ps1` – Windows overlay (PowerShell 5.1, WinForms, nothing to install). On-screen texts in English.
 
 ## Game rules – VERIFIED by the user (Tap Vocals)
@@ -95,8 +100,37 @@ use the four recordings with a results screen. Die With A Smile: Overdrive = 32 
 song is 6/8, the game counts the eighth-note lines (an inference, not checked otherwise); the time signature only
 changes measure numbers.
 
+## Live capture (v0.6)
+- `.fcap` = gzip: JSON header line (regions, `mode` learn/play/test, `lane_vk`, `od_vk`), records `<u8 id><f64 t>` + BGR bytes, id 255 = key
+  (`<u16 vk><u8 down>`). Strips and rates in `video_config.json` `capture_regions` (scan row every frame, rings 10 fps,
+  HUD title 5 fps for 80 s of highway, results 0.5 fps after the song) – ~40–50 MB per song. Frames are a 1920×1080
+  canvas with the latest strip of every region pasted in (rows repeated over `step`), so detection is unchanged.
+- Checked on the 4 recordings via `tofcap`: same notes (times within 1 ms), phrases, HUD name, results check; scores
+  within 25 points; play/break edges ±0.2 s (rings at 10 fps, every 4th row).
+- `travel_s` (scan row → hit line): ~0.40 s from the rings (±20 ms, too noisy), the same on 173 and 90 BPM songs
+  (note speed constant). The real value comes from key presses in a `-Learn` capture (`press_offset`, ≥ 30 presses)
+  → `songs/settings.json` (only from a `mode: learn` capture; plan runs only print it), which the overlay prefers over `video_config.json`. In game (Alien Boy `-Learn`, 297
+  presses): **0.294 s** – the ring estimate was 0.1 s too high (presses include the player's own timing).
+- `LiveOnsets` vs Python on 3 captures: no false notes, 86–94 % of notes (chords of 3+ lanes and lifts dropped),
+  +4 ms. DXGI on the desktop: 0.5 ms per frame.
+- In game (2026-12-04): `-CaptureTest` 57 fps. Alien Boy `-Learn` 49 fps = the game's own frame rate (even ~20 ms
+  frame steps), with a ~70 ms stall every ~5.05 s (not from our code: the last CaptureTest had none). Stalls split
+  holds into two notes (309 vs 303) → `detect_pulses` treats only gaps ≥ 0.25 s as cuts. Then the capture equals the
+  OBS video: 303 notes, same holds/phrases/glowing notes, onsets ±13 ms (IQR), hold ends ±20 ms, base score −0.3 %.
+- First plan run with screen sync (Alien Boy, `-Log`, 99.5 fps): the sync locked (first note missed, fixed by
+  `Resync`), but the overlay was 0.68 s late – the window had its own stopwatch, started after the capture's. Now
+  one clock (`OdOverlay.Clock`) for window, key hook and capture. Re-test (best plan, 101.6 fps, 1 miss): all 8
+  activations on time (+19 to +60 ms, one −19 ms), presses vs screen notes median −10 ms over 269 presses.
+
 ## Overlay
-Sync = first D/F/J/K/L press after F8, then the clock offset (±0.5 s) where most of the last 24 presses hit a note in
-the same lane (60 ms). `-Compact`, `-Log` (press log next to the JSON), `-ReplayLog`, `-DemoAt/-DemoShot` (test
+Sync from the screen (default when DXGI works and the screen is 1920×1080): the first live note sets the clock
+(+ `travel_s`), later notes go through the same lane matching as key presses (±2 s until 8 notes match, then ±0.5 s;
+with 12+ notes and no fit, up to 30 s later in the chart for a false first onset, 3/4 of the notes must fit);
+presses are only logged and the report shows their offset against the screen clock. Until the screen shows a note,
+presses run the clock (game on another monitor ...); the first screen note takes over. Replayed on the Alien Boy plan
+run (false onset 3/8/25 s early, screen notes only after 10 s, keys only): song start within 4 ms in every case. `-NoCapture` or no capture → key
+sync: first D/F/J/K/L press after F8, then the clock offset (±0.5 s) where most of the last 24 presses hit a note in
+the same lane (60 ms). Overlay windows stay off the captured strips (hiding them from the capture with `SetWindowDisplayAffinity` cut the
+capture to 5 fps in game). DXGI raises the GPU scheduling priority like OBS (in-game capture was 17-30 fps without). `-Compact`, `-Log` (press log next to the JSON), `-ReplayLog`, `-DemoAt/-DemoShot` (test
 without the game), audio count-in options. The game must run in Windowed Fullscreen. Lifts played by releasing a key
 are not logged.

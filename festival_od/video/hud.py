@@ -183,29 +183,31 @@ def read_song_info(video: str, times: Sequence[float], log: Callable[[str], None
     default = from the first to the last of `times`. -> dict(artist, title, instrument) or None."""
     import cv2
     import numpy as np
-    cap = cv2.VideoCapture(video)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 60.0
+    from .source import open_source
+    src = open_source(video)
+    fps = src.fps
     frames = []
     for t in times:
-        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
-        ok, f = cap.read()
-        if ok and f.shape[0] >= 1080 and f.shape[1] >= 1920:
+        f = src.frame_at(t)
+        if f is not None and f.shape[0] >= 1080 and f.shape[1] >= 1920:
             frames.append(f)
     if not frames:
-        cap.release()
+        src.close()
         return None
     lines = {"artist": [], "title": []}
     step = max(1, round(fps / 5))
     spans = list(spans) if spans else [(min(times), max(times))]
     in_play = lambda x: any(a <= x <= b for a, b in spans)
-    for t in sorted(times)[len(times) // 4::max(1, len(times) // 2)][:2]:
-        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
+    starts = sorted(times)[len(times) // 4::max(1, len(times) // 2)][:2]
+    cover = src.coverage("hud_text") if src.kind == "fcap" else None
+    if cover:                                  # a live capture keeps the title strip only at the start of the song
+        # (not its first seconds: the HUD text may still be animating in)
+        starts = [x for x in (cover[0] + 15.0, cover[0] + 15.0 + 1.5 * window_s) if x + window_s <= cover[1] + 1.0]
+        starts = starts or [cover[0]]
+    for t in starts:
         ms = {k: [] for k in lines}
         hi = {k: [] for k in lines}
-        for i in range(int(window_s * fps)):
-            ok, f = cap.read()
-            if not ok:
-                break
+        for i, (_, f) in enumerate(src.frames(t, t + window_s)):
             if i % step == 0 and in_play(t + i / fps):
                 for k in lines:
                     y0, y1, x0, x1 = LINES[k]
@@ -215,7 +217,7 @@ def read_song_info(video: str, times: Sequence[float], log: Callable[[str], None
             pano = stitch(ms[k], hi[k], 3)
             if pano is not None:
                 lines[k].append(pano)
-    cap.release()
+    src.close()
     images, keys = [], []
     y0, y1, x0, x1 = LINES["instrument"]
     for f in frames:                           # purple text: colour crop on a black border
@@ -269,20 +271,19 @@ def first_int(text: str) -> Optional[int]:
 def read_results(video: str, start_s: float, max_s: float = 120.0) -> Tuple[Optional[Dict[str, int]], str]:
     """Look for the STATS panel of the results screen at 1 s steps from `start_s` (the end of the song) for up to
     `max_s`. -> (dict(total, perfect, good, missed), "") or (None, reason)."""
-    import cv2
-    cap = cv2.VideoCapture(video)
-    end = cap.get(cv2.CAP_PROP_FRAME_COUNT) / (cap.get(cv2.CAP_PROP_FPS) or 60.0)
+    from .source import open_source
+    src = open_source(video)
+    end = src.duration
     frames, t, read = [], start_s, 0
     while t < min(end, start_s + max_s):
-        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
-        ok, f = cap.read()
-        if not ok:
+        f = src.frame_at(t)
+        if f is None:
             break
         read += 1
         if f.shape[0] >= 1080 and f.shape[1] >= 1920:
             frames.append(f)
         t += 1.0
-    cap.release()
+    src.close()
     if not read:
         return None, "the recording ends with the song"
     if not frames:

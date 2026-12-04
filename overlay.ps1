@@ -16,14 +16,18 @@ Options:   -OdKey Space  -Lanes "D,F,J,K,L"  -X/-Y window position (-1 = default
            -CountEvery  beats between count-in clicks (default 2, about 0.76 s at 158 BPM; 1 = every beat)
            -CountClicks number of clicks before the tone (default 3)
            -WarnS       low warning tone this many seconds before the activation (default 4, 0 = off)
+           -Learn       no plan: record the screen strips while you play a new song (F8 = start a take,
+                        F10 = stop); the last take is then analysed like a video and lands in songs/
+           -CaptureTest record for -Seconds (default 30) and print the capture rate (run it in the game)
+           -NoCapture   do not read the screen (sync from key presses only)
 
 Keys (work while the game has focus):
     F8  = get ready / restart (press it in the lobby or during the countdown before the song)
     F10 = close the overlay
-Sync: the first press of D/F/J/K/L after F8 is the first note of the song. Later presses keep fine-tuning the clock
-(median offset from the notes). The game must run in Windowed Fullscreen (not exclusive fullscreen).
-After the song the overlay shows a summary. With -Log it also saves overlay_log_*.csv (key press times) next to
-the JSON file.
+Sync: from the screen - the notes crossing the scan row (1920x1080) set the clock; without screen capture the first
+press of D/F/J/K/L after F8 is the first note and later presses fine-tune the clock. The game must run in Windowed
+Fullscreen (not exclusive fullscreen). After the song the overlay shows a summary. With -Log it also saves
+overlay_log_*.csv (key press times) next to the JSON file and the screen strips in data/live_*.fcap.
 #>
 param(
     [string]$Song = "",
@@ -44,7 +48,11 @@ param(
     [double]$DemoAt = -1,          # test: start already synced at this song time, screenshot after 2.5 s, close
     [string]$DemoShot = "",
     [switch]$Log,                  # save overlay_log_*.csv (key press times) next to the JSON file
-    [string]$ReplayLog = ""        # test: print the after-song report for a saved overlay_log_*.csv and exit
+    [string]$ReplayLog = "",       # test: print the after-song report for a saved overlay_log_*.csv and exit
+    [switch]$Learn,                # record a new song from the screen, then analyse it
+    [switch]$CaptureTest,          # measure the screen capture for -Seconds
+    [int]$Seconds = 30,
+    [switch]$NoCapture             # no screen capture: sync from key presses
 )
 
 $cs = @'
@@ -75,7 +83,10 @@ public class OdOverlay : Form
     int[] laneVk; int odVk; string odName; string logDir;
     const int ArmVk = 0x77, QuitVk = 0x79;   // F8, F10
 
-    readonly Stopwatch sw = Stopwatch.StartNew();
+    // one clock for the window, the key hook and the screen capture: the window used to start its own stopwatch,
+    // and screen notes (on the script's clock) put the overlay ~0.7 s late (the time between the two starts)
+    public static readonly Stopwatch Clock = Stopwatch.StartNew();
+    readonly Stopwatch sw = Clock;
     readonly object lk = new object();
     bool armed; double t0 = double.NaN, corr;
     readonly List<double> raw = new List<double>();          // press - note (s), for sync
@@ -86,6 +97,9 @@ public class OdOverlay : Form
     public static double DemoAt = -1; public static string DemoShot = ""; public static bool SaveLog;
     public static bool Compact, Sound = true; public static double LeadS = 0.06, Volume = 0.6; public static double[] ASpb; public static bool[] AHold;
     public static int CountEvery = 2, CountClicks = 3; public static double WarnS = 4;
+    public static Recorder Cap; public static LiveOnsets Live; public static double TravelS = double.NaN;
+    static bool ScreenSync { get { return Live != null && !double.IsNaN(TravelS); } }
+    bool locked, screenSeen;    // the sync matched 8+ notes; a note was seen on the screen since F8
     readonly List<KeyValuePair<double, int>> cues = new List<KeyValuePair<double, int>>();   // song time, 0 = click / 1 = accent
     int cueIdx; System.Media.SoundPlayer clickP, accentP, warnP;
 
@@ -104,7 +118,7 @@ public class OdOverlay : Form
             f.Size = new Size(250, 120);
             f.Location = new Point(x < 0 ? scr.Left + (int)(scr.Width * 0.69) : x, y < 0 ? scr.Top + (int)(scr.Height * 0.66) : y);
         }
-        else f.Location = new Point(x < 0 ? scr.Left + (scr.Width - f.Width) / 2 : x, scr.Top + (y < 0 ? 40 : y));
+        else f.Location = new Point(x < 0 ? scr.Left + (scr.Width - f.Width) / 2 : x, scr.Top + (y < 0 ? 70 : y));   // below the captured pause-menu strip (y 10-55)
         for (int k = 0; k < nextT.Length; k++)
         {
             double sp = (ASpb != null && k < ASpb.Length && ASpb[k] > 0) ? ASpb[k] : 0.38;
@@ -118,6 +132,7 @@ public class OdOverlay : Form
         f.cues.Sort((a, b) => a.Key.CompareTo(b.Key));
         if (Sound) { f.clickP = Tone(1000, 0.025, 0.55 * Volume); f.accentP = Tone(1760, 0.09, Volume); f.warnP = Tone(440, 0.25, 0.7 * Volume); }
         var th = new Thread(f.Poll); th.IsBackground = true; th.Priority = ThreadPriority.Highest; th.Start();
+        if (ScreenSync) Live.OnNote = f.OnScreenNote;
         if (DemoAt >= 0)
         {
             f.armed = true; f.t0 = f.sw.Elapsed.TotalSeconds - DemoAt;
@@ -172,19 +187,27 @@ public class OdOverlay : Form
 
     void OnPress(int vk, double ts)
     {
+        if (Cap != null) Cap.Key(ts, vk, true);
         if (vk == QuitVk) { BeginInvoke(new Action(Close)); return; }
         lock (lk)
         {
             if (vk == ArmVk)
             {
                 if (armed && !double.IsNaN(t0)) Save();
-                armed = true; t0 = double.NaN; corr = 0; raw.Clear(); hist.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0;
+                armed = true; t0 = double.NaN; corr = 0; raw.Clear(); hist.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0; locked = false; screenSeen = false;
                 return;
             }
             if (!armed) return;
             int lane = Array.IndexOf(laneVk, vk);
             log.Add(new KeyValuePair<double, string>(ts, lane >= 0 ? "lane" + lane : "OD"));
             bool isOd = vk == odVk;
+            // the screen keeps the clock and presses are only logged - once it has shown a note. Until then the presses
+            // run the clock (the game on another monitor, no rings found ...: the overlay would wait for ever)
+            if (ScreenSync && screenSeen && (lane >= 0 || isOd))
+            {
+                if (isOd && !double.IsNaN(t0)) odPress.Add(ts - t0 - corr);
+                return;
+            }
             if (lane >= 0 || isOd)          // the OD key also plays the note it activates on -> use it for sync too
             {
                 if (double.IsNaN(t0)) { if (lane >= 0) t0 = ts; return; }    // first note of the song
@@ -248,11 +271,14 @@ public class OdOverlay : Form
     {
         if (hist.Count < 3) return;
         double bestO = corr; int bestN = -1;
-        for (double o = corr - 0.5; o <= corr + 0.5001; o += 0.005)   // around the current clock
-        {
-            int n = 0;
-            foreach (var h in hist) if (LaneMatch(h.Key - o, h.Value, null)) n++;
-            if (n > bestN || (n == bestN && Math.Abs(o - corr) < Math.Abs(bestO - corr))) { bestN = n; bestO = o; }
+        double range = screenSeen && !locked ? 2.0 : 0.5;   // screen: the first onset may have been a missed or false one
+        Search(corr - range, corr + range, ref bestO, ref bestN);   // around the current clock
+        if (screenSeen && !locked && hist.Count >= 12 && bestN * 2 < hist.Count)
+        {   // no fit: a flash on the scan row before the song may have started the clock early, so the notes sit later
+            // in the chart than the clock says. Look up to 30 s further, the earliest clear fit (3/4 of the notes) wins.
+            double o2 = corr; int n2 = -1;
+            Search(corr + range, corr + 30.0, ref o2, ref n2);
+            if (n2 * 4 >= hist.Count * 3) { bestO = o2; bestN = n2; }
         }
         if (bestN < 3 || bestN * 2 < hist.Count) return;          // not convincing yet (or the player is lost)
         var res = new List<double>();
@@ -260,6 +286,36 @@ public class OdOverlay : Form
         res.Sort();
         corr = bestO + res[res.Count / 2];
         raw.Clear(); raw.AddRange(res);                           // shown as "sync N presses"
+        if (bestN >= 8) locked = true;
+    }
+
+    // the offset in [from, to] where the most of hist hit a note of their lane; ties: the one nearest to corr
+    void Search(double from, double to, ref double bestO, ref int bestN)
+    {
+        for (double o = from; o <= to + 0.0001; o += 0.005)
+        {
+            int n = 0;
+            foreach (var h in hist) if (LaneMatch(h.Key - o, h.Value, null)) n++;
+            if (n > bestN || (n == bestN && Math.Abs(o - corr) < Math.Abs(bestO - corr))) { bestN = n; bestO = o; }
+        }
+    }
+
+    // a note crossed the scan row (screen sync): it reaches the hit line TravelS later
+    void OnScreenNote(double ts, int lane)
+    {
+        lock (lk)
+        {
+            if (!armed) return;
+            double hit = ts + TravelS;
+            if (!screenSeen)
+            {   // the screen takes over from the presses (if they started the clock): the search starts afresh
+                screenSeen = true; hist.Clear(); locked = false;
+            }
+            if (double.IsNaN(t0)) { t0 = hit; return; }                 // first note of the song
+            hist.Add(new KeyValuePair<double, int>(hit - t0, lane));
+            if (hist.Count > 24) hist.RemoveAt(0);
+            Resync();
+        }
     }
 
     int Nearest(double t)
@@ -368,7 +424,7 @@ public class OdOverlay : Form
 
         string last = "";
         foreach (var o in odPress) if (o > aT[0] - 3) last = Err(o);
-        Txt(g, string.Format(CultureInfo.InvariantCulture, "sync {0} presses, offset {1:+0;-0} ms   {2}", raw.Count, corr * 1000,
+        Txt(g, string.Format(CultureInfo.InvariantCulture, "sync {0} {1}, offset {2:+0;-0} ms   {3}", raw.Count, screenSeen ? "notes (screen)" : "presses", corr * 1000,
             last == "" ? "" : "last OD: " + last), Small, Color.Gray, 14, 154);
     }
 
@@ -419,6 +475,23 @@ public class OdOverlay : Form
         lock (lk)
         {
             if (!armed || double.IsNaN(t0) || log.Count == 0) return "No song was played (F8, then the first note starts the clock).";
+            string timing = "";
+            if (screenSeen)
+            {   // how the presses sit against the notes on the screen clock (a constant offset = TravelS is off)
+                var res = new List<double>();
+                foreach (var kv in log)
+                    if (kv.Value != "OD") LaneMatch(kv.Key - t0 - corr, kv.Value[4] - '0', res);
+                if (res.Count >= 10)
+                {
+                    res.Sort();
+                    timing = string.Format(CultureInfo.InvariantCulture, "Key presses vs notes (screen clock): median {0:+0;-0} ms over {1} presses\n",
+                        res[res.Count / 2] * 1000, res.Count);
+                }
+            }
+            else if (ScreenSync)
+            {
+                timing = "No note was seen on the screen (is the game at 1920x1080 on the main monitor?): synced from key presses.\n";
+            }
             var presses = new List<KeyValuePair<double, int>>();        // song time, lane (-1 = OD key)
             foreach (var kv in log)
                 presses.Add(new KeyValuePair<double, int>(kv.Key - t0 - corr, kv.Value == "OD" ? -1 : kv.Value[4] - '0'));
@@ -436,6 +509,7 @@ public class OdOverlay : Form
                 if (e.EndsWith("OK")) onTime++;
                 acts.Append("  " + e + "\n");
             }
+            sb.Append(timing);
             sb.AppendLine(string.Format("Overdrive activations on time (+-100 ms): {0}/{1}", onTime, due));
             sb.Append(acts.ToString());
             if (SaveLog && savedPath != "") sb.AppendLine("Key log: " + savedPath);
@@ -454,7 +528,7 @@ public class OdOverlay : Form
             var sb = new StringBuilder("song_time_s,key\n");
             foreach (var kv in log)
                 sb.AppendFormat(CultureInfo.InvariantCulture, "{0:0.0000},{1}\n", kv.Key - t0 - corr, kv.Value);
-            sb.AppendFormat(CultureInfo.InvariantCulture, "# corr_ms={0:0.0} sync_presses={1}\n", corr * 1000, raw.Count);
+            sb.AppendFormat(CultureInfo.InvariantCulture, "# corr_ms={0:0.0} sync_{1}={2}\n", corr * 1000, screenSeen ? "screen" : "presses", raw.Count);
             File.WriteAllText(savedPath, sb.ToString());
         }
     }
@@ -464,9 +538,220 @@ public class OdOverlay : Form
         using (var b = new SolidBrush(c)) g.DrawString(s, f, b, x, y);
     }
 }
+// -Learn: no plan, record the screen strips while a new song is played (F8 = new take, F10 = stop)
+public class LearnForm : Form
+{
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+    public static Func<Recorder> NewTake;            // starts a recorder (a new .fcap)
+    public static int[] Keys = new int[0];           // lane + OD keys to log
+    public static Recorder Take; public static List<string> Files = new List<string>();
+    readonly Stopwatch sw; volatile bool running = true;
+    static readonly Font Mid = new Font("Segoe UI", 12), Small = new Font("Segoe UI", 9);
+
+    public LearnForm(Stopwatch clock, int x, int y)
+    {
+        sw = clock;
+        FormBorderStyle = FormBorderStyle.None; TopMost = true; ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual; Size = new Size(330, 92);
+        var scr = Screen.PrimaryScreen.Bounds;
+        Location = new Point(x < 0 ? scr.Left + (int)(scr.Width * 0.69) : x, y < 0 ? scr.Top + (int)(scr.Height * 0.66) : y);
+        BackColor = Color.FromArgb(18, 18, 26); Opacity = 0.88; DoubleBuffered = true;
+        var ui = new System.Windows.Forms.Timer(); ui.Interval = 250; ui.Tick += (s, e) => Invalidate(); ui.Start();
+        var th = new Thread(Poll); th.IsBackground = true; th.Start();
+        FormClosing += (s, e) => { running = false; StopTake(); };
+    }
+    protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x80000 | 0x20 | 0x80 | 0x08000000; return cp; } }
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    static void StopTake() { var t = Take; Take = null; if (t != null) t.Stop(); }
+
+    void Poll()
+    {
+        var vks = new List<int>(Keys); vks.Add(0x77); vks.Add(0x79);
+        var prev = new bool[vks.Count];
+        while (running)
+        {
+            for (int i = 0; i < vks.Count; i++)
+            {
+                bool down = (GetAsyncKeyState(vks[i]) & 0x8000) != 0;
+                if (down != prev[i])
+                {
+                    double ts = sw.Elapsed.TotalSeconds;
+                    var t = Take;
+                    if (t != null) t.Key(ts, vks[i], down);
+                    if (down && vks[i] == 0x79) { BeginInvoke(new Action(Close)); return; }
+                    if (down && vks[i] == 0x77)      // the new take is made on the UI thread (PowerShell code)
+                        BeginInvoke(new Action(() => { StopTake(); Take = NewTake(); if (Take != null) Files.Add(Take.Path); }));
+                }
+                prev[i] = down;
+            }
+            Thread.Sleep(1);
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        var t = Take;
+        if (t == null)
+        {
+            Txt(g, "Learn: F8 = start recording", Mid, Color.White, 12, 10);
+            Txt(g, "(in the lobby or the countdown)   F10 = stop", Small, Color.Gray, 14, 40);
+            return;
+        }
+        double dur = t.LastT - t.FirstT;
+        Txt(g, string.Format(CultureInfo.InvariantCulture, "REC {0:0}:{1:00}  {2}", Math.Floor(dur / 60), Math.Floor(dur % 60),
+            t.Rings >= t.MinRings ? "highway" : "no highway"), Mid, Color.FromArgb(255, 90, 90), 12, 8);
+        Txt(g, string.Format(CultureInfo.InvariantCulture, "{0:0} fps, {1:0.0} MB{2}", dur > 0 ? (t.Frames - 1) / dur : 0,
+            t.FileBytes / 1e6, t.Errors > 0 ? ", errors: " + t.LastError : ""), Small, Color.Gray, 14, 38);
+        Txt(g, "F8 = new take   F10 = stop and analyse", Small, Color.Gray, 14, 60);
+    }
+
+    static void Txt(Graphics g, string s, Font f, Color c, float x, float y)
+    {
+        using (var b = new SolidBrush(c)) g.DrawString(s, f, b, x, y);
+    }
+}
+
+// -CaptureTest: a window like the overlay (redrawn every 15 ms). (Hiding a window from the capture with
+// SetWindowDisplayAffinity cost most of the frame rate in game: 5 fps; the overlay windows stay off the strips instead.)
+public class CapTestForm : Form
+{
+    int n;
+    public CapTestForm()
+    {
+        FormBorderStyle = FormBorderStyle.None; TopMost = true; ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual; Size = new Size(250, 120);
+        var scr = Screen.PrimaryScreen.Bounds;
+        Location = new Point(scr.Left + (int)(scr.Width * 0.69), scr.Top + (int)(scr.Height * 0.66));
+        BackColor = Color.FromArgb(18, 18, 26); Opacity = 0.88; DoubleBuffered = true;
+        var ui = new System.Windows.Forms.Timer(); ui.Interval = 15; ui.Tick += (s, e) => { n++; Invalidate(); }; ui.Start();
+    }
+    protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x80000 | 0x20 | 0x80 | 0x08000000; return cp; } }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        using (var b = new SolidBrush(Color.White))
+            e.Graphics.DrawString("capture test " + n, Font, b, 10, 10);
+    }
+    // shows the window on its own UI thread; -> a function that closes it
+    public static Action Open()
+    {
+        CapTestForm f = null; var ready = new ManualResetEvent(false);
+        var th = new Thread(() => { f = new CapTestForm(); f.Shown += (s, e) => ready.Set(); Application.Run(f); });
+        th.SetApartmentState(ApartmentState.STA); th.IsBackground = true; th.Start();
+        ready.WaitOne(5000);
+        return () => { try { f.Invoke(new Action(f.Close)); } catch { } };
+    }
+}
+
 '@
 
-Add-Type -TypeDefinition $cs -ReferencedAssemblies System.Windows.Forms, System.Drawing
+# one compilation with screencap.cs (screen capture): the using lines of both go first
+$src = (Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot "screencap.cs")) + "`n" + $cs
+$usings = [regex]::Matches($src, '(?m)^using [\w.]+;') | ForEach-Object { $_.Value } | Sort-Object -Unique
+Add-Type -TypeDefinition (($usings -join "`n") + "`n" + ($src -replace '(?m)^using [\w.]+;[ \t]*\r?$', '')) `
+    -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Core
+
+# ---------------------------------------------------------------- screen capture (v0.6)
+$cfgPath = Join-Path $PSScriptRoot "festival_od\video\video_config.json"
+$vcfg = Get-Content -Raw -Encoding UTF8 $cfgPath | ConvertFrom-Json
+$clock = [OdOverlay]::Clock          # the same clock as the overlay window (screen sync)
+$laneVk = [int[]]@($Lanes.Split(",") | ForEach-Object { [int][System.Windows.Forms.Keys]$_.Trim() })
+$odVk = [int][System.Windows.Forms.Keys]$OdKey
+
+function New-Regions([string[]]$names) {
+    @(foreach ($r in $vcfg.capture_regions) {
+        if ($names -and $names -notcontains $r.name) { continue }
+        $c = New-Object CapRegion
+        $c.Id = $r.id; $c.Name = $r.name; $c.Y0 = $r.y0; $c.Y1 = $r.y1; $c.X0 = $r.x0; $c.X1 = $r.x1; $c.Step = $r.step
+        $c.Fps = $r.fps; $c.MaxRecords = $(if ($r.max_records) { $r.max_records } else { 0 })
+        $c.When = $(switch ($r.when) { "highway" { 1 } "after_song" { 2 } default { 0 } })
+        $c
+    })
+}
+
+# -> a Recorder writing $path (not started), or $null with the reason printed
+# $mode goes into the file header: "learn" (only these captures set the note travel), "play" or "test"
+function New-Recorder([string]$path, [string[]]$names, [string]$mode, [bool]$allowGdi = $true) {
+    $size = [ScreenInfo]::Size()
+    if ($size[0] -ne 1920 -or $size[1] -ne 1080) {
+        Write-Host ("Screen capture off: the screen is {0}x{1}, the strips are set for 1920x1080." -f $size[0], $size[1]); return $null
+    }
+    $regs = [CapRegion[]](New-Regions $names)
+    $base = [Diagnostics.Stopwatch]::GetTimestamp() - $clock.ElapsedTicks
+    try { $s = New-Object DxgiSource($base, 1920, 1080) }
+    catch {
+        $why = $_.Exception.InnerException.Message
+        if (-not $allowGdi) { Write-Host ("DXGI capture failed ({0})." -f $why); return $null }
+        Write-Host ("DXGI capture failed ({0}); using GDI (slow, may miss notes)." -f $why)
+        $s = New-Object GdiSource($clock, 1920, 1080, $regs, 60.0)
+    }
+    $extra = '"mode": "{2}", "lane_vk": [{0}], "od_vk": {1}, ' -f ($laneVk -join ", "), $odVk, $mode
+    $rec = New-Object Recorder($s, $regs, $path, $clock, 1920, 1080, $extra)
+    $rec.RingRegion = $regs | Where-Object { $_.Name -eq "rings" } | Select-Object -First 1
+    $rec.RingX = [int[]]$vcfg.ring_x; $rec.RingHue = [int[]]$vcfg.ring_hue
+    $rec.RingHalf = $vcfg.ring_half_width; $rec.MinRings = $vcfg.min_rings
+    $rec
+}
+
+function New-CapturePath([string]$prefix) {
+    $dir = Join-Path $PSScriptRoot "data"
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory $dir | Out-Null }
+    Join-Path $dir ("{0}_{1}.fcap" -f $prefix, (Get-Date -Format "yyyyMMdd_HHmmss"))
+}
+
+# a capture file -> the same analysis as a video (WSL); the new song folder is printed
+function Invoke-Analysis([string]$file) {
+    Write-Host ""
+    Write-Host "Analysing $file ..."
+    $wslFile = (wsl -e wslpath -u ($file -replace '\\', '/')) | Select-Object -First 1
+    Push-Location $PSScriptRoot
+    try { wsl -e python3 -m festival_od $wslFile } finally { Pop-Location }
+}
+
+[ScreenInfo]::DpiAware()
+if ($CaptureTest) {
+    $path = New-CapturePath "captest"
+    $rec = New-Recorder $path @() "test"
+    if (-not $rec) { exit 1 }
+    Write-Host ("Capturing for {0} s - switch to the game and play (Windowed Fullscreen) ..." -f $Seconds)
+    Write-Host "  (the first half without a window, then with an overlay-like window)"
+    Write-Host ("  GPU priority: {0}" -f $rec.GpuPriority)
+    $rec.Start()
+    $phases = @()
+    foreach ($ph in @(@("no window", $false), @("overlay window", $true))) {
+        $close = if ($ph[1]) { [CapTestForm]::Open() } else { $null }
+        $f0 = $rec.Frames; $s0 = $rec.Skipped; $w0 = $clock.Elapsed.TotalSeconds
+        Start-Sleep -Milliseconds ([int]($Seconds * 1000 / 2))
+        $phases += , @($ph[0], ($rec.Frames - $f0), ($rec.Skipped - $s0), ($clock.Elapsed.TotalSeconds - $w0))
+        if ($close) { $close.Invoke() }
+    }
+    $rec.Stop()
+    Write-Host $rec.Stats()
+    foreach ($p in $phases) { Write-Host ("  {0,-28} {1,5:N1} fps, {2} skipped" -f $p[0], ($p[1] / $p[3]), $p[2]) }
+    Write-Host ("Highway seen: {0}   file: {1} ({2:N1} MB)" -f $(if ($rec.Seen) { "yes" } else { "NO (is the game on screen at 1920x1080?)" }), $path, ((Get-Item $path).Length / 1MB))
+    $wslFile = (wsl -e wslpath -u ($path -replace '\\', '/')) | Select-Object -First 1
+    Push-Location $PSScriptRoot
+    try { wsl -e python3 -m festival_od.video.source $wslFile } finally { Pop-Location }
+    exit 0
+}
+if ($Learn) {
+    [LearnForm]::Keys = [int[]]($laneVk + $odVk)
+    [LearnForm]::NewTake = [Func[Recorder]]{
+        $r = New-Recorder (New-CapturePath "live") @() "learn"
+        if ($r) { $r.Start() }
+        $r
+    }.GetNewClosure()
+    Write-Host "Learn: start the song in the game, press F8 in the lobby or during the countdown, play, then F10."
+    [System.Windows.Forms.Application]::EnableVisualStyles()
+    [System.Windows.Forms.Application]::Run((New-Object LearnForm($clock, $X, $Y)))
+    $files = @([LearnForm]::Files | Where-Object { Test-Path $_ })
+    if (-not $files) { Write-Host "Nothing was recorded (F8 starts a take)."; exit 0 }
+    if ($files.Count -gt 1) { Write-Host ("{0} takes recorded; analysing the last one (the others stay in data\)." -f $files.Count) }
+    Invoke-Analysis $files[-1]
+    exit 0
+}
 
 if (-not $Json) {
     $songsDir = Join-Path $PSScriptRoot "songs"
@@ -512,8 +797,6 @@ $aPL = [int[]]@($A | ForEach-Object { First-Lane $_.prev[1] })
 $aNT = [double[]]@($A | ForEach-Object { [double]$_.next[0] })
 $aNL = [int[]]@($A | ForEach-Object { First-Lane $_.next[1] })
 $aE = [double[]]@($A | ForEach-Object { [double]$_.end })
-$laneVk = [int[]]@($Lanes.Split(",") | ForEach-Object { [int][System.Windows.Forms.Keys]$_.Trim() })
-$odVk = [int][System.Windows.Forms.Keys]$OdKey
 
 [OdOverlay]::DemoAt = $DemoAt; [OdOverlay]::DemoShot = $DemoShot; [OdOverlay]::SaveLog = [bool]$Log; [OdOverlay]::NoteMask = $noteMask
 [OdOverlay]::Compact = [bool]$Compact; [OdOverlay]::Sound = -not $NoSound
@@ -538,7 +821,33 @@ if ($ReplayLog) {
     $rows = @(Get-Content $ReplayLog | Where-Object { $_ -match '^[0-9.-]+,' } | ForEach-Object { , ($_ -split ',') })
     $rep = [OdOverlay]::ReplayReport($noteT, $noteL, $aT, $aNT, [string[]]@($rows | ForEach-Object { $_[0] }), [string[]]@($rows | ForEach-Object { $_[1] }))
 } else {
-    [OdOverlay]::Start($noteT, $noteL, $aT, $aLo, $aHi, $aPT, $aPL, $aNT, $aNL, $aE, $laneVk, $odVk, $OdKey, $X, $Y, (Split-Path -Parent (Resolve-Path $Json)))
+    # screen sync: the scan row (+ the rings: notes count only while the highway is on screen). With -Log every strip
+    # is kept in data\live_*.fcap; otherwise the strips go to a temporary file that is deleted.
+    $rec = $null
+    $travel = $vcfg.travel_s
+    $settings = Join-Path $PSScriptRoot "songs\settings.json"
+    if (Test-Path $settings) { $st = Get-Content -Raw $settings | ConvertFrom-Json; if ($st.travel_s) { $travel = $st.travel_s } }
+    if (-not $NoCapture -and $DemoAt -lt 0 -and $travel) {
+        $capFile = if ($Log) { New-CapturePath "live" } else { Join-Path $env:TEMP ("fod_sync_{0}.fcap" -f $PID) }
+        $rec = New-Recorder $capFile $(if ($Log) { @() } else { @("scan", "rings") }) "play" $false   # GDI: too slow to time notes
+    }
+    if ($rec) {
+        $scan = $vcfg.capture_regions | Where-Object { $_.name -eq "scan" } | Select-Object -First 1
+        $laneX = [int[][]]@($vcfg.lanes | ForEach-Object { , [int[]]@(([int]$_[0] - $scan.x0), ([int]$_[1] - $scan.x0)) })
+        $live = New-Object LiveOnsets($laneX, [double]$vcfg.hi_threshold, [double]$vcfg.lo_threshold, [double]$vcfg.fall_fraction, [double]$vcfg.signal_mix)
+        $rec.Live = $live; $rec.LiveRegion = $scan.id
+        [OdOverlay]::Cap = $rec; [OdOverlay]::Live = $live; [OdOverlay]::TravelS = [double]$travel
+        $rec.Start()
+        Write-Host ("Sync from the screen ({0}, GPU priority {1}), note travel to the hit line {2:N0} ms." -f $rec.Method, $rec.GpuPriority, ($travel * 1000))
+    } elseif (-not $NoCapture -and $DemoAt -lt 0) { Write-Host "Sync from key presses." }
+    try {
+        [OdOverlay]::Start($noteT, $noteL, $aT, $aLo, $aHi, $aPT, $aPL, $aNT, $aNL, $aE, $laneVk, $odVk, $OdKey, $X, $Y, (Split-Path -Parent (Resolve-Path $Json)))
+    } finally {
+        if ($rec) {
+            $rec.Stop()
+            if ($Log) { Write-Host ("Screen strips: {0}  ({1})" -f $capFile, $rec.Stats()) } else { Remove-Item $capFile -ErrorAction SilentlyContinue }
+        }
+    }
     $rep = [OdOverlay]::Report
 }
 if ($rep) {

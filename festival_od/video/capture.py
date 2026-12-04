@@ -6,49 +6,35 @@ from typing import List, Optional, Tuple
 import numpy as np
 
 from .signals import VideoConfig, sample_frame_both, frame_state
+from .source import open_source
 
 
 def read_colors(path: str, cfg: VideoConfig, start_s: float = 0.0, end_s: Optional[float] = None,
                 progress: bool = True) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """-> (times, narrow lane colours, wide lane colours, per-frame (rings, pause, Overdrive bar fill) state)."""
-    import cv2
-    cap = cv2.VideoCapture(path)
-    if not cap.isOpened():
-        raise IOError(f"Cannot open video: {path}")
-    fps = cap.get(cv2.CAP_PROP_FPS) or 60.0
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    if start_s > 0:
-        cap.set(cv2.CAP_PROP_POS_MSEC, start_s * 1000.0)
-    first = int(round(cap.get(cv2.CAP_PROP_POS_FRAMES))) if start_s > 0 else 0
+    """-> (times, narrow lane colours, wide lane colours, per-frame (rings, pause, Overdrive bar fill) state).
+    `path`: a screen recording or a live capture (.fcap)."""
+    src = open_source(path)
     stamps: List[float] = []
     cols: List[np.ndarray] = []
     wides: List[np.ndarray] = []
     states: List[Tuple[int, int, float]] = []
     black: List[bool] = []
-    i = 0
-    while True:
-        ok, frame = cap.read()
-        if not ok:
-            break
-        stamps.append(cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0)
+    for i, (t, frame) in enumerate(src.frames(start_s, end_s), 1):
+        stamps.append(t)
         n, w = sample_frame_both(frame, cfg)
         cols.append(n)
         wides.append(w)
         states.append(frame_state(frame, cfg))
         black.append(float(np.max(n)) < 12)      # the highway drawn black for a frame (all lanes ~1/1/1)
-        i += 1
-        if end_s is not None and (first + i) / fps >= end_s:
-            break
-        if progress and total and i % 600 == 0:
-            print(f"  {i}/{total} frames", flush=True)
-    cap.release()
+        if progress and src.frame_count and i % 600 == 0:
+            print(f"  {i}/{src.frame_count} frames", flush=True)
+    src.close()
     if not cols:
         raise IOError("No frames could be read")
     drop_black_frames(black, cols, wides, states)
-    idx_times = (first + np.arange(len(cols))) / fps
     t = np.asarray(stamps)
-    if cfg.timestamps == "index" or not np.all(np.diff(t) > 0):
-        t = idx_times        # missing or broken timestamps -> assume constant frame rate
+    if src.kind == "video" and (cfg.timestamps == "index" or not np.all(np.diff(t) > 0)):
+        t = (src.first_index + np.arange(len(cols))) / src.fps   # missing or broken timestamps -> constant rate
     return t, np.asarray(cols), np.asarray(wides), np.asarray(states, dtype=np.float64).reshape(-1, 3)
 
 
@@ -78,13 +64,10 @@ def save_frame(path: str, out_png: str, at_s: float, cfg: Optional[VideoConfig] 
                grid: int = 100) -> Tuple[int, int]:
     """Save one frame with a labelled pixel grid and (optionally) the configured lanes/scan line."""
     import cv2
-    cap = cv2.VideoCapture(path)
-    if not cap.isOpened():
-        raise IOError(f"Cannot open video: {path}")
-    cap.set(cv2.CAP_PROP_POS_MSEC, at_s * 1000.0)
-    ok, img = cap.read()
-    cap.release()
-    if not ok:
+    src = open_source(path)
+    img = src.frame_at(at_s)
+    src.close()
+    if img is None:
         raise IOError("Cannot read a frame at that time")
     h, w = img.shape[:2]
     for x in range(0, w, grid):

@@ -25,7 +25,7 @@ Every version can be released on its own and verified with one or two runs in th
 - **Verified:** all 6 recordings (5 Tap Vocals, 1 Lead); results screen on Sunflower (Lead) and Basket Case.
   Not seen yet: Bass, Drums, one song on two instruments
 
-## v0.5.0-beta – arbitrary songs
+## v0.5.0-beta – arbitrary songs *(done)*
 - *(done)* Warning when the tempo is not constant (local grid fits on 20 s windows of beat lines)
 - *(done)* **Tempo map** from the numbered beat lines when the tempo changes (Basket Case ~170 → 176-179 BPM);
   constant songs keep one tempo
@@ -39,11 +39,14 @@ Every version can be released on its own and verified with one or two runs in th
   per-instrument values in config.json. A single black highway frame made a false note (fixed)
 
 ## v0.6.0-beta – live capture instead of video
-- The overlay records thin strips of the highway and the HUD while you play (a few MB) and sends them to WSL for
-  analysis after the song
-- **Sync from the screen** instead of key presses: exact, works even when playing badly
-- Same detection as for videos, only another image source
-- **Verify:** the same song from a video and from live capture gives the same chart
+- *(done)* `overlay -Learn` records thin strips of the highway and the HUD while you play (~40-50 MB, DXGI desktop
+  duplication) and runs the analysis in WSL after the song
+- *(done)* **Sync from the screen** instead of key presses (notes found live on the scan row); key presses in a
+  `-Learn` run measure the note travel to the hit line
+- *(done)* Same detection as for videos, only another image source; the 4 recordings converted to strips give the same
+  charts (`tofcap`)
+- *(done)* In game: `-CaptureTest` 57 fps; Alien Boy with `-Learn` and OBS at once gives the same chart (303 notes)
+- *(done)* In game with a plan and `-Log`: screen sync, all 8 activations within ±60 ms (Alien Boy)
 
 ## v0.7.0-beta – one program, two modes
 - Start one program and play: an unknown song is **learned**, a known song (OCR or note fingerprint) gets

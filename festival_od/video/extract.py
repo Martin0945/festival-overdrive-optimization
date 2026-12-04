@@ -24,7 +24,12 @@ def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Opti
     times, colors, wide, state = read_colors(video, cfg, start, end)
     fps = 1.0 / max(1e-9, (times[-1] - times[0]) / (len(times) - 1))
     log(f"{len(times)} frames, {fps:.1f} fps")
-    if fps < 50:
+    if video.lower().endswith(".fcap"):
+        # a live capture gets every frame the game draws: 49 fps in game still gave the same chart as the video
+        if fps < 40:
+            log("WARNING: captured below 40 fps (the game drew fewer frames, or the capture fell behind). Notes "
+                "may be missed or mistimed: lower the game's graphics settings or close other programs.")
+    elif fps < 50:
         log("WARNING: recorded below 50 fps. A note head is on the scan line for only ~0.06 s (1-2 frames at "
             "30 fps), so notes get missed or mistimed. Record at 60 fps.")
     all_t, bar = times, state[:, 2]
