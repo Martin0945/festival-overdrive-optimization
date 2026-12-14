@@ -170,6 +170,23 @@ class VideoExtraction(unittest.TestCase):
         self.assertEqual(first_int("230 (440/0)"), 230)            # '44%' misread
         self.assertIsNone(first_int("2 86"))
 
+    def test_results_total_is_checked_against_the_other_cells(self):
+        from collections import Counter
+        from festival_od.video.hud import results_from_votes
+        # Congratulations: "591" read once as "691" and voted in; Missed "0 (0%)" not read, streak 591
+        v = dict(total=Counter({691: 2, 591: 1}), perfect=Counter({328: 3}), good=Counter({263: 3}), streak=Counter({591: 3}))
+        self.assertEqual(results_from_votes(v), dict(total=591, perfect=328, good=263, missed=0))
+        # real misses: the total read alone is kept, missed = total - perfect - good
+        v = dict(total=Counter({461: 3}), perfect=Counter({250: 3}), good=Counter({210: 3}))
+        self.assertEqual(results_from_votes(v)["missed"], 1)
+        # a total below the longest streak is a misread
+        v = dict(total=Counter({139: 2, 339: 1}), streak=Counter({339: 2}))
+        self.assertEqual(results_from_votes(v), dict(total=339))
+        # no total read, but every other cell: the sum
+        v = dict(perfect=Counter({100: 1}), good=Counter({20: 1}), missed=Counter({3: 1}))
+        self.assertEqual(results_from_votes(v)["total"], 123)
+        self.assertIsNone(results_from_votes(dict(perfect=Counter({100: 1}))))
+
     def test_hud_stitches_a_scrolling_title(self):
         from festival_od.video.hud import stitch
         rnd = np.random.default_rng(5)
@@ -472,6 +489,19 @@ class LiveCapture(unittest.TestCase):
             self.assertEqual(line, "Learn captures: good.fcap")                # not a -Learn take: list kept as is
             self.assertTrue(os.path.isfile(os.path.join(d, "good.fcap")))
 
+    def test_note_record_sets_the_mode_after_the_take(self):
+        # the overlay's automatic mode knows only during the song whether it learns or plays
+        from festival_od.video.source import FcapSource, FcapWriter
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "t.fcap")
+            with FcapWriter(path, self.REGIONS[:1], W, H, {"mode": "auto"}) as w:
+                w.write(0, 0.0, np.zeros((3, 320, 3), np.uint8))
+                w.key(0.1, 68, True)
+                w.note(0.2, {"mode": "learn"})
+                w.write(0, 0.3, np.zeros((3, 320, 3), np.uint8))
+            src = FcapSource(path)
+            self.assertEqual((src.header["mode"], src.frame_count, len(src.keys)), ("learn", 2, 1))
+
     def test_cut_off_capture_keeps_the_frames_before_the_cut(self):
         # the overlay's window closed during a take: the gzip stream is never finished
         from festival_od.video.source import FcapSource
@@ -508,6 +538,77 @@ class LiveCapture(unittest.TestCase):
         off, n = press_offset(ev, keys, [68, 70])
         self.assertEqual(n, 40)
         self.assertAlmostEqual(off, 0.42, places=3)
+
+
+class MergeTakes(unittest.TestCase):
+    """Several takes of one song: a phrase broken in one take comes from a take where it is whole."""
+    PHRASES = [(10, 15), (25, 29)]                       # first and last note of the two phrases
+
+    def take(self, name, shift=0.0, broken=None, seed=0, lanes=3):
+        """40 notes half a second apart. `broken` = (phrase, notes that still glow): the rest of that phrase is
+        coloured and the Overdrive bar does not jump. Other takes start `shift` s later, every note up to 30 ms
+        off and drifting 40 ms apart over the song (as two real recordings do)."""
+        from types import SimpleNamespace
+        from festival_od.video.signals import Event
+        from festival_od.video.extract import phrases_of
+        rng = np.random.default_rng(seed)
+        t = 5.0 + 0.5 * np.arange(40) + shift
+        if seed:
+            t = t + rng.uniform(-0.03, 0.03, 40) + np.linspace(0, 0.04, 40)
+        glow = np.zeros(40, bool)
+        all_t = np.arange(0, 30 + shift, 1 / 60)
+        bar = np.zeros(len(all_t))
+        for k, (a, b) in enumerate(self.PHRASES):
+            if broken and broken[0] == k:
+                glow[a:a + broken[1]] = True
+            else:
+                glow[a:b + 1] = True
+                bar[all_t >= t[b] + 0.4] += 0.25
+        ev = [Event(float(x), float(x) + 0.05, i % lanes, 0.9 if g else 0.0) for i, (x, g) in enumerate(zip(t, glow))]
+        take = SimpleNamespace(video=name, events=ev, all_t=all_t, bar=bar, song=None, grid=None, beat_lines=[])
+        take.phrases = phrases_of(take, VideoConfig())
+        return take
+
+    def chart(self, take, *others):
+        from festival_od.video.extract import chart_of
+        return chart_of(take, VideoConfig(), bpm=120.0, log=lambda m: None, merge=others)
+
+    def test_broken_phrase_is_taken_from_a_take_where_it_is_whole(self):
+        alone = self.chart(self.take("a", broken=(0, 3)))
+        self.assertEqual(([p["notes"] for p in alone.phrase_info], alone.lost, alone.borrowed), ([3, 5], [1], []))
+        both = self.chart(self.take("a", broken=(0, 3)), self.take("b", 3.2, seed=1))
+        self.assertEqual(([p["notes"] for p in both.phrase_info], both.lost, both.borrowed), ([6, 5], [], ["b"]))
+        whole = self.chart(self.take("b", 3.2, seed=1))
+        self.assertEqual(len(both.notes), len(whole.notes))
+        for p, q in zip(both.phrases, whole.phrases):                 # the same phrases as the whole take alone
+            self.assertAlmostEqual(p[0], q[0], delta=0.2)
+            self.assertAlmostEqual(p[1], q[1], delta=0.2)
+
+    def test_each_take_gives_the_phrase_it_completed(self):
+        c = self.chart(self.take("a", broken=(0, 3)), self.take("b", 1.5, broken=(1, 2), seed=2))
+        self.assertEqual(([p["notes"] for p in c.phrase_info], c.lost, c.borrowed), ([6, 5], [], ["b"]))
+
+    def test_phrase_broken_in_every_take_stays_lost(self):
+        c = self.chart(self.take("a", broken=(0, 3)), self.take("b", 2.0, broken=(0, 4), seed=3))
+        self.assertEqual(([p["notes"] for p in c.phrase_info], c.lost), ([4, 5], [1]))
+        self.assertTrue(any(w.startswith("WARNING: phrase 1") for w in c.warnings))
+
+    def test_take_of_another_chart_is_not_used(self):
+        c = self.chart(self.take("a", broken=(0, 3)), self.take("b", 2.0, seed=4, lanes=5))
+        self.assertEqual(([p["notes"] for p in c.phrase_info], c.lost, c.borrowed), ([3, 5], [1], []))
+
+    def test_plan_status_of_a_song_folder(self):
+        import json
+        from festival_od.__main__ import plan_status
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(plan_status(d))
+            for status, plan, want in (("unchecked", "", "unchecked"), (None, "Notes: 5\n", "ok"),
+                                       (None, "Notes: 5\n\nWARNING: phrase 2 ...\n", "incomplete")):
+                with open(os.path.join(d, "overlay.json"), "w") as f:
+                    json.dump({"notes": [], **({"status": status} if status else {})}, f)
+                with open(os.path.join(d, "plan.txt"), "w") as f:
+                    f.write(plan)
+                self.assertEqual(plan_status(d), want)
 
 
 if __name__ == "__main__":

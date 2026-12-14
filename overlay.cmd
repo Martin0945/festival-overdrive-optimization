@@ -1,6 +1,6 @@
 @echo off
 rem Start the Overdrive overlay. Usage: overlay.cmd [SONG] [overlay options]
-rem SONG = folder in songs\ (default: the newest song). Double-click = newest song.
+rem SONG = folder in songs\. No SONG (or a double click) = automatic mode: a known song gets advice, a new one is learned.
 setlocal
 set "ARG=%~1"
 if "%ARG%"=="" goto run

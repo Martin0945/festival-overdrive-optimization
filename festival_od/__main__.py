@@ -70,6 +70,9 @@ def main(argv=None):
     v.add_argument("--timesig", default="4/4", help="time signature, only affects measure numbers (default 4/4)")
     v.add_argument("--config", default=os.path.join(PKG_DIR, "video", "video_config.json"),
                    help="video_config.json (scan line, lanes, thresholds)")
+    v.add_argument("--merge", nargs="*", default=[], metavar="FILE",
+                   help="other recordings of the same song: a phrase broken in this one is taken from a recording "
+                        "where it is whole (the older overlay -Learn captures of the song are merged by themselves)")
     v.add_argument("--debug", action="store_true",
                    help="also write debug files (events.csv, phrases.png) and let the overlay save its key log")
     a = ap.parse_args(argv)
@@ -102,38 +105,47 @@ def run_song(a):
     """Screen recording -> songs/<name>/ with overlay.json and plan.txt (start it with overlay.sh NAME);
     --debug adds chart.mid, events.csv and phrases.png."""
     from .video.signals import VideoConfig
-    from .video.extract import extract_chart
+    from .video.extract import chart_of, read_take
     from .video.midiwriter import write_midi
+    from .video.source import FCAP_EXT, open_source
     if not os.path.isfile(a.chart):
         print(f"Video not found: {a.chart}", file=sys.stderr)
         return 1
     from .video.hud import label, read_results, read_song_info, slug
     cfg = VideoConfig.load(a.config)
     num, den = (int(x) for x in a.timesig.split("/"))
+    video = os.path.basename(a.chart)
+    fcap = a.chart.lower().endswith(FCAP_EXT)
+    learn = fcap and open_source(a.chart).header.get("mode") == "learn"
     try:
-        chart, events, stats, times, colors = extract_chart(a.chart, cfg, a.bpm, a.tempo_map, (num, den))
+        take = read_take(a.chart, cfg)
     except ValueError as err:
         print(err, file=sys.stderr)
+        print_result(folder="", title=video, status="failed", message=str(err))
         return 1
-    extracted = chart                                     # keeps phrase_info (video times) for the debug image
+    events = take.events
     # song and instrument from the HUD, read on a few frames while notes are being played
     ts = sorted(e.time for e in events)
-    spans = (getattr(extracted, "song_states", None) or {}).get("segments") or [(ts[0], ts[-1])]
+    spans = (take.song or {}).get("segments") or [(ts[0], ts[-1])]
     info = read_song_info(a.chart, [ts[int(q * (len(ts) - 1))] for q in (0.2, 0.35, 0.5, 0.65, 0.8)], spans=spans)
     if info:
         print(f"Song: {label(info)}")
-    video = os.path.basename(a.chart)
     name = (a.name or (info and slug(info["title"]) and f"{slug(info['title'])}_{slug(info['instrument'])}")
             or slug(os.path.splitext(video)[0]) or "song")
     out = os.path.join(a.out_dir, name)
     os.makedirs(out, exist_ok=True)
     plan = os.path.join(out, "plan.txt")
-    if os.path.isfile(plan):                              # another recording of the same song?
-        with open(plan, encoding="utf-8") as f:
-            first = f.readline().rstrip("\n")
-        if first != video and not first.endswith(f"[{video}]"):
-            print(f"WARNING: songs/{name}/ held the plan from another recording ({first}); it is replaced now. "
-                  f"Use --name to keep both.")
+    # the earlier -Learn takes of this song: a phrase broken in this take may be whole in one of them
+    folder = os.path.dirname(os.path.abspath(a.chart))
+    merge = list(a.merge) + [os.path.join(folder, x) for x in listed_captures(plan) * learn
+                             if x != video and os.path.isfile(os.path.join(folder, x))]
+    try:
+        chart = chart_of(take, cfg, a.bpm, a.tempo_map, (num, den), merge=merge)
+    except ValueError as err:
+        print(err, file=sys.stderr)
+        print_result(folder=name, title=label(info) if info else name, status="failed", message=str(err))
+        return 1
+    extracted = chart                                     # keeps phrase_info (video times) for the debug image
     # round trip through MIDI: the optimizer sees exactly what `python3 -m festival_od chart.mid` would
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
@@ -166,10 +178,13 @@ def run_song(a):
                    f"(the optimal plan: {opt.worst_score(res, rs):,.0f})")
     if getattr(extracted, "tempo_note", None):
         summary.append(extracted.tempo_note)
+    if extracted.borrowed:
+        summary.append(f"Phrases completed from other takes: {', '.join(extracted.borrowed)}")
     # optional check: the note count on the results screen after the song, if the recording shows it
     span = (getattr(extracted, "song_states", None) or {}).get("song")
     stats, why = read_results(a.chart, (span[1] if span else max(e.time for e in events)) + 1.0)
     n_notes = sum(max(1, len(n.lanes)) for n in chart.notes)
+    why_not = [f"phrase {', '.join(map(str, extracted.lost))} not completed"] * bool(extracted.lost)
     if stats:
         check = f"Results screen: {stats['total']} notes" + (
             f" ({stats['perfect']} Perfect / {stats['good']} Good / {stats['missed']} missed)" if "missed" in stats else "")
@@ -180,22 +195,56 @@ def run_song(a):
             warnings.append(f"WARNING: the results screen shows {stats['total']} notes, the chart has {n_notes} "
                             f"({n_notes - stats['total']:+d}): "
                             + ("notes were not detected." if n_notes < stats["total"] else "extra notes were detected."))
+            why_not.append(f"the results screen shows {stats['total']} notes, the chart has {n_notes}")
     else:
         summary.append(f"Note count not checked: {why}.")
+        # the pause menu opened after the last note seen and no results screen: the song was left half way
+        last = max(e.time for e in events)
+        if any(p[0] > last for p in (take.song or {}).get("pauses", ())):
+            warnings.append("WARNING: the song was left from the pause menu before its end (no results screen): "
+                            "the chart holds only the notes up to there.")
+            why_not.append("the song was left before its end")
     travel = measure_travel(a, cfg, events)
     if travel:
         summary.append(travel)
-    good = bool(stats) and stats["total"] == n_notes and not any(w.startswith("WARNING") for w in warnings)
-    captures, msg = tidy_captures(a, plan, good)
+    # ok = the note count matches the results screen and nothing is wrong; unchecked = no results screen in the
+    # recording; incomplete = a lost phrase, a wrong note count, a pause next to notes ... (the overlay learns it again)
+    bad = sum(w.startswith("WARNING") for w in warnings)
+    status = "incomplete" if bad else "ok" if stats else "unchecked"
+    if bad > len(why_not):
+        why_not.append("see the warnings in plan.txt")
+    title = label(info) if info else name
+    # older captures go only when this take is good by itself (one that needed another take keeps them all)
+    captures, msg = tidy_captures(a, plan, status == "ok" and not extracted.borrowed)
+    was = plan_status(out)
+    if fcap and was and RANK[status] < RANK[was]:
+        # a live capture never spoils a better plan (a missed phrase, a run played with Overdrive, no results screen)
+        print("\n" + "\n".join(summary + [""] * bool(warnings) + warnings))
+        print(f"\nThe plan in {os.path.relpath(out)}/ is kept: it is '{was}', this take is only '{status}'.")
+        with open(plan, encoding="utf-8") as f:
+            kept = [x.rstrip("\n") for x in f if not x.startswith(CAPTURES)]
+        with open(plan, "w", encoding="utf-8") as f:
+            f.write("\n".join(kept + [captures] * bool(captures)) + "\n")
+        print_result(folder=name, title=title, status=was, notes=n_notes, phrases=len(chart.phrases),
+                     message=f"this take is {status} ({'; '.join(why_not) or 'no results screen'}), "
+                             f"the earlier plan is kept")
+        return 0
+    if os.path.isfile(plan) and not learn:                # another recording of the same song?
+        with open(plan, encoding="utf-8") as f:
+            first = f.readline().rstrip("\n")
+        if first != video and not first.endswith(f"[{video}]"):
+            print(f"WARNING: songs/{name}/ held the plan from another recording ({first}); it is replaced now. "
+                  f"Use --name to keep both.")
     if msg:
         summary.append(msg)
     print("\n" + "\n".join(summary + [""] * bool(warnings) + warnings))      # activations: see the overlay
     head = f"{label(info)}   [{video}]" if info else video
     with open(plan, "w", encoding="utf-8") as f:
         f.write("\n".join([head] + summary + [""] * bool(warnings) + warnings + [captures] * bool(captures)) + "\n")
-    write_overlay(os.path.join(out, "overlay.json"), chart, rules, res, a.horizon, info)
-    write_overlay(os.path.join(out, "overlay_safe.json"), chart, rules, res_safe, a.horizon, info, safe)
-    write_overlay(os.path.join(out, "overlay_robust.json"), chart, rules, res_rob, a.horizon, info)
+    meta = dict(info or {}, status=status, lost=extracted.lost)
+    write_overlay(os.path.join(out, "overlay.json"), chart, rules, res, a.horizon, meta)
+    write_overlay(os.path.join(out, "overlay_safe.json"), chart, rules, res_safe, a.horizon, meta, safe)
+    write_overlay(os.path.join(out, "overlay_robust.json"), chart, rules, res_rob, a.horizon, meta)
     if a.debug:
         from .video.debug import dump_events, phrase_image
         dump_events(events, cfg, os.path.join(out, "events.csv"))
@@ -206,25 +255,57 @@ def run_song(a):
     print(f"\nSaved to {os.path.relpath(out)}/ (overlay.json, overlay_safe.json, overlay_robust.json, plan.txt)")
     print("Start the overlay (add -Safe or -Robust for those plans):")
     print(f"  WSL:      sh {os.path.relpath(os.path.join(REPO_DIR, 'overlay.sh'))} {name}{extra}")
-    print(f"  Windows:  .\\overlay.cmd {name}{extra}   (double-click overlay.cmd = the newest song)")
+    print(f"  Windows:  .\\overlay.cmd {name}{extra}   (no name or a double click = automatic mode)")
     print("  Options can be appended, e.g. -NoSound, -CountEvery 3, -OdKey LShiftKey")
+    print_result(folder=name, title=title, status=status, notes=n_notes, phrases=len(chart.phrases),
+                 message="; ".join(why_not) or ("the note count was not checked (no results screen)"
+                                                if status == "unchecked" else ""))
     return 0
 
 
 CAPTURES = "Learn captures: "
+RANK = {"incomplete": 0, "unchecked": 1, "ok": 2}
 
 
-def tidy_captures(a, plan, good):
-    """The overlay -Learn captures (.fcap, ~40-50 MB each) behind a song folder, listed in its plan.txt. After a good
-    analysis of a -Learn capture (the results screen matches, no warning) the older ones of this song are deleted;
-    otherwise they are kept (an earlier take may be the better one). -> (line for plan.txt or None, message or None)"""
-    from .video.source import FCAP_EXT, open_source
-    old = []
+def print_result(**fields):
+    """Last output line of a recording's analysis, read by the overlay's automatic mode: RESULT {json}."""
+    print("RESULT " + json.dumps(fields))
+
+
+def plan_status(out):
+    """Status of the plan a song folder holds (see run_song), or None without a plan. A plan from before the status
+    was stored is 'ok' unless its plan.txt has a warning."""
+    try:
+        with open(os.path.join(out, "overlay.json"), encoding="utf-8") as f:
+            status = json.load(f).get("status")
+    except (OSError, ValueError):
+        return None
+    if status in RANK:
+        return status
+    try:
+        with open(os.path.join(out, "plan.txt"), encoding="utf-8") as f:
+            return "incomplete" if any(line.startswith("WARNING") for line in f) else "ok"
+    except OSError:
+        return "ok"
+
+
+def listed_captures(plan):
+    """Names of the overlay -Learn captures listed in a song's plan.txt."""
     if os.path.isfile(plan):
         with open(plan, encoding="utf-8") as f:
             for line in f:
                 if line.startswith(CAPTURES):
-                    old = [x.strip() for x in line[len(CAPTURES):].split(",") if x.strip()]
+                    return [x.strip() for x in line[len(CAPTURES):].split(",") if x.strip()]
+    return []
+
+
+def tidy_captures(a, plan, good):
+    """The overlay -Learn captures (.fcap, ~40-50 MB each) behind a song folder, listed in its plan.txt. After a good
+    analysis of a -Learn capture (the results screen matches, no warning, no phrase taken from another take) the
+    older ones of this song are deleted; otherwise they are kept (an earlier take may be the better one, or holds a
+    phrase this one broke). -> (line for plan.txt or None, message or None)"""
+    from .video.source import FCAP_EXT, open_source
+    old = listed_captures(plan)
     me = os.path.basename(a.chart)
     learn = a.chart.lower().endswith(FCAP_EXT) and open_source(a.chart).header.get("mode") == "learn"
     keep, msg = [x for x in old if x != me], None
@@ -238,7 +319,8 @@ def tidy_captures(a, plan, good):
             if gone:
                 msg = f"Deleted the older captures of this song: {', '.join(gone)}"
         else:
-            msg = f"Older captures of this song kept (this take was not checked or has a warning): {', '.join(keep)}"
+            msg = (f"Older captures of this song kept (this take was not checked, has a warning or needed "
+                   f"another take): {', '.join(keep)}")
     names = keep + [me] * learn
     return (CAPTURES + ", ".join(names) if names else None), msg
 
@@ -315,6 +397,7 @@ def write_overlay(path, chart, rules, res, horizon=None, info=None, safe=None):
                          spb=round(chart.seconds_at(cue) - chart.seconds_at(cue - 1.0), 5),
                          **({"hold": True} if hold else {})))
     data = dict(notes=[[sec(n.beat), list(n.lanes)] for n in chart.notes], activations=acts,
+                phrases=[[sec(a), sec(b)] for a, b in chart.phrases],
                 score_base=round(res.base_score), score_optimal=round(res.optimal_score), **(info or {}))
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f)

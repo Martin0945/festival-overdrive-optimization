@@ -8,9 +8,20 @@ from a `.mid`/`.chart` supplied by the user or from extraction of the user's own
 Find where to activate Overdrive for the highest score: video → chart → DP optimizer → overlay cues while playing.
 - `python3 -m festival_od data/SONG.mp4 [--timesig 3/4] [--name X] [--debug]` → `songs/TITLE_INSTRUMENT/`
   (overlay.json, plan.txt; `--debug` adds chart.mid, events.csv, phrases.png). With a `.mid`/`.chart` it only optimizes.
-  A live capture `data/live_*.fcap` (overlay `-Learn`) is analysed the same way. plan.txt lists the song's `-Learn`
-  captures (`Learn captures:`); a good take (results screen matches, no WARNING) deletes the older ones
+  A live capture `data/live_*.fcap` (overlay `-Learn`, or a song learned in the automatic mode: both `mode: learn`)
+  is analysed the same way. plan.txt lists the song's learn captures (`Learn captures:`); a good take (results screen matches, no WARNING) deletes the older ones
   (`tidy_captures`), a failed take keeps them. Plan-run (`-Log`) and `-CaptureTest` captures are never deleted.
+- **Plan status** (v0.7, in every `overlay*.json` with `phrases` [start, end in s] and `lost` [phrase numbers]):
+  `ok` = note count matches the results screen and no WARNING; `unchecked` = no results screen, no WARNING;
+  `incomplete` = any WARNING (lost phrase, wrong count, pause near notes, song left from the pause menu). A JSON
+  without `status` counts as incomplete when its plan.txt has a WARNING line, else ok. The last line printed is
+  `RESULT {json}` (folder, title, status, notes, phrases, message) – the overlay reads it.
+- **Merging takes** (`video/merge.py`, `--merge FILE...`; a `-Learn` capture merges the song's listed captures by
+  itself): a note glows if it glowed in any take; a phrase is lost only if no take that shows it in that length
+  has the bar jump. Takes are paired note by note with a running offset (two recordings of Basket Case differ by
+  −59…+45 ms around the best shift and drift ~40 ms in 40 s; 100 ms pairing window); below 90 % paired notes a
+  take is not used (another chart). A capture analysis that ranks below the folder's plan (incomplete < unchecked
+  < ok) keeps the old plan; a merged plan keeps all its captures.
 - Two plans per song: `overlay.json` = highest score, `overlay_safe.json` = **safe plan** (`safe_spots` in
   optimizer.py): activations only while a long note is held (≥ 0.2 s from its ends and from other notes) or on the
   first note after a gap of ≥ `--safe-pause` s (default 0.5, any gap between notes, not only breaks) – the
@@ -21,10 +32,14 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   the worst case of an Overdrive press up to ±50 ms off. A press on a note still plays that note (verified rule), so
   only the window end moves; off a note the start moves too. An early press must still come after the phrase
   that fills the bar. plan.txt shows all three scores and the worst case of the optimal and the robust plan.
-- Overlay: `sh overlay.sh SONG` (WSL) or `.\overlay.cmd SONG` (no name = newest), `-Safe` / `-Robust` = those plans. F8 get
+- Overlay: `sh overlay.sh SONG` (WSL) or `.\overlay.cmd SONG`; **no name = automatic mode** (v0.7, section below;
+  with `-NoCapture` or no screen capture: the newest song). `-Safe` / `-Robust` = those plans. F8 get
   ready, F10 close (report). A hold activation is cued at its target time ("press SPACE while holding ...");
   activating during a hold is the user's practice, its exact scoring (hold ticks after the press doubled) is assumed.
-- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (40 tests, all pass).
+- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (47 tests, all pass). The
+  overlay has no unit tests: replay a capture as the screen, `.\overlay.ps1 -Replay FILE.fcap -ReplayFast -NoSound`
+  (prints song start / recognition / end; `-NoOcr` = notes only, `-SongsDir DIR` = other plans, without
+  `-ReplayFast` in real time with the window, `-ReplayKeep -TakesDir DIR` = the take is kept and analysed).
 - Environment: Windows + WSL; OpenCV runs via `wsl -e python3` (`opencv-python-headless numpy`). Videos in `data/`,
   outputs in `songs/` – both git-ignored. Nothing is generated per song; debug files only behind `--debug`.
 
@@ -32,14 +47,20 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
 - `model.py` (`Rules` from `config.json`, `Note`, `Chart`), `parsers.py` (MIDI/.chart; notes 96–100, phrase = 116;
   MIDI notes < 1/8 beat are taps), `optimizer.py` (DP over "first unused phrase"; activation candidates: just before a
   note, window end at a note, earliest moment), `__main__.py` (CLI, whole pipeline).
-- `video/`: `extract.py` (video → Chart), `signals.py` (detection, song states, lifts, chart building, tempo check),
+- `video/`: `extract.py` (video → Chart: `read_take` = one recording up to its notes and phrases, `chart_of` = chart
+  from a take plus the takes to merge), `merge.py` (pairs the notes of two takes), `signals.py` (detection, song states, lifts, chart building, tempo check),
   `hud.py` + `ocr.ps1` (song name and results screen via Windows OCR), `capture.py`, `midiwriter.py`, `debug.py`,
   `calibrate.py`, `video_config.json`, `source.py` (image source: video or `.fcap`; `press_offset`), `tofcap.py`
   (video → `.fcap` with the live strips, to check the live pipeline without the game).
 - `screencap.cs` – live capture for the overlay (v0.6): DXGI Desktop Duplication (GDI BitBlt fallback, ~7 fps, only
-  for emergencies), `Recorder` (strips → gzip `.fcap`, keys too), `LiveOnsets` (notes on the scan row for the sync).
+  for emergencies), `Recorder` (strips → gzip `.fcap`, keys too; one file per take, the capture thread runs on between
+  takes), `LiveOnsets` (notes on the scan row for the sync), `SongWatch` (song start / end), `HudLook` (white-text
+  share, pause menu, OCR images), `FcapReplay` (a `.fcap` as the screen, for tests).
   Compiled together with overlay.ps1's C# in one Add-Type (the using lines are merged).
 - `overlay.ps1` – Windows overlay (PowerShell 5.1, WinForms, nothing to install). On-screen texts in English.
+  C# classes: `SongPlan` (one overlay JSON), `SongMatch` (recognition), `Analyses` (background `wsl python3 -m
+  festival_od`), `OdOverlay` (window, sync, automatic mode), `LearnForm`, `CapTestForm`. `overlay.cmd` and
+  `overlay.ps1` have CRLF line ends: edit them with the Edit tool, `sed -i` in Git Bash turns them into LF.
 
 ## Game rules – VERIFIED by the user (Tap Vocals)
 - Overdrive is measured in **beats**: full bar = 32 beats; one completed phrase (all glowing notes hit) = +25 %;
@@ -87,7 +108,10 @@ values above; with them the robust-plan run (1 miss, late first press that swall
   its beat lines were up to 10.8 beats off the constant grid, 0.18 with the map. The tempo inside a break is a guess.
 - HUD (`hud.py`): artist/title/instrument OCR'd from fixed crops (white-text mask; scrolling titles are stitched from
   frames inside the highway runs). Optional results-screen check (STATS panel, value cells read separately at x3
-  and x2 – "461" was read only at x2, missed = total − perfect − good) → WARNING when the total differs.
+  and x2 – "461" was read only at x2, missed = total − perfect − good) → WARNING when the total differs. The total
+  is checked against the other cells (`results_from_votes`): at least the longest streak, and a reading equal to
+  Perfect + Good + Missed wins (Congratulations: "591" read once as "691" out-voted the right one; Missed "0 (0%)"
+  is never read). Checked on all six results screens.
 
 ## Recordings (`data/`, all match the game's note count)
 | Video | Song | Notes |
@@ -104,7 +128,8 @@ changes measure numbers.
 
 ## Live capture (v0.6)
 - `.fcap` = gzip: JSON header line (regions, `mode` learn/play/test, `lane_vk`, `od_vk`), records `<u8 id><f64 t>` + BGR bytes, id 255 = key
-  (`<u16 vk><u8 down>`). Strips and rates in `video_config.json` `capture_regions` (scan row every frame, rings 10 fps,
+  (`<u16 vk><u8 down>`), id 254 = note (`<u16 length>` + JSON merged into the header: the automatic mode knows the
+  `mode` of a take only at its end). Strips and rates in `video_config.json` `capture_regions` (scan row every frame, rings 10 fps,
   HUD title 5 fps for 80 s of highway, results 0.5 fps after the song) – ~40–50 MB per song. Frames are a 1920×1080
   canvas with the latest strip of every region pasted in (rows repeated over `step`), so detection is unchanged.
 - Checked on the 4 recordings via `tofcap`: same notes (times within 1 ms), phrases, HUD name, results check; scores
@@ -113,6 +138,7 @@ changes measure numbers.
   (note speed constant). The real value comes from key presses in a `-Learn` capture (`press_offset`, ≥ 30 presses)
   → `songs/settings.json` (only from a `mode: learn` capture; plan runs only print it), which the overlay prefers over `video_config.json`. In game (Alien Boy `-Learn`, 297
   presses): **0.294 s** – the ring estimate was 0.1 s too high (presses include the player's own timing).
+  `songs/settings.json` now holds 0.3175 s (785 presses, `live_20261204_202848.fcap`).
 - `LiveOnsets` vs Python on 3 captures: no false notes, 86–94 % of notes (chords of 3+ lanes and lifts dropped),
   +4 ms. DXGI on the desktop: 0.5 ms per frame.
 - In game (2026-12-04): `-CaptureTest` 57 fps. Alien Boy `-Learn` 49 fps = the game's own frame rate (even ~20 ms
@@ -123,6 +149,54 @@ changes measure numbers.
   `Resync`), but the overlay was 0.68 s late – the window had its own stopwatch, started after the capture's. Now
   one clock (`OdOverlay.Clock`) for window, key hook and capture. Re-test (best plan, 101.6 fps, 1 miss): all 8
   activations on time (+19 to +60 ms, one −19 ms), presses vs screen notes median −10 ms over 269 presses.
+
+## Automatic mode (v0.7) – checked by replaying captures, NOT yet in the game
+- States (`OdOverlay`): Waiting → Listening (highway on, a take is open) → Advice (known song, any status: an
+  incomplete plan is still safe to follow, the real bar holds at least the Overdrive it counts on – the user did
+  not want to replay a song until it is perfect; the window says "plan incomplete, F8 = learn again") or Learning
+  (unknown song, F8, or notes that do not fit the plan; F8 during advice of a plan with lost phrases keeps it for
+  the countdown to them) → After
+  (the take stays open for the results screen: closed after 3 OCR readings with "total notes" 2 s apart, at the next song,
+  after 240 s, on F8 or F10) → Waiting. F8 in Waiting = the next song is learned again.
+- `SongWatch`: start = ≥ 4 rings; end = highway gone ≥ 3 s AND no white text in the HUD title strip for ≥ 2 s
+  (the title stays on during breaks) AND no pause menu (a pause freezes both timers). A song without a note is
+  dropped; under 20 notes is no song.
+- Recognition (`SongMatch`), text first: the HUD is OCR'd once a second for the first 40 s (artist y 700–728, title
+  728–762, instrument strip). The instrument must be the plan's and the title must be a known title, or a piece
+  (6+ characters) of exactly one (the artist decides between several); two readings in a row must agree. A
+  scrolling title is cut mid-letter and misread at the ends (Sunflower: "Inflower - Spider-Man: Into the"), so a
+  piece of 16+ characters may have 3 wrong characters at each end, 4 in all. Notes as the fallback: at 10 / 15 /
+  20 / 30 screen notes every chart is fitted (same lane within 60 ms, shift −2…+30 s); a chart wins with ≥ 80 %
+  and the next one ≥ 25 points lower; at 20 notes several charts ≥ 80 % are one song in several folders (a
+  titled folder, then the newest); undecided at 20 notes = unknown → Learning (the text may still name it).
+  A song named by the text whose first 20+ screen notes never lock → "notes do not match the plan", learned.
+- Takes: one `.fcap` per song, opened at the song start. Learning → `mode: learn`, analysed in the background
+  (`Analyses`, one at a time), the RESULT line is shown and the plans are reloaded. Advice → kept (`mode: play`)
+  only with `-Log`, else deleted. F10 during a song drops its take (a part of a song is no chart).
+- Replay of the six recordings (`tofcap` with the HUD strips recorded all the time, plans of 12 song folders):
+  song start equal to Python's highway start in all six; the end comes 3–10 s after the highway (HUD fades);
+  Basket Case's 28 s break does not end the song; first note within 4 ms of Python's. Text recognition after
+  4.5 / 4.5 / 4.4 / 1.2 / 1.1 s (Alien Boy, Basket Case, Sunflower with its scrolling title, Misery Business, Die
+  With A Smile); notes alone after 6.3 / 10.7 / 14.4 / 3.1 / 14.8 s. Without the song's own plan the best other
+  chart fits 30–50 % of 20 notes → unknown; no song was taken for another. A plan named Alien Boy holding the
+  Misery Business chart → "notes do not match" 12.7 s after the song start.
+- End to end in real time (`-Replay ... -ReplayKeep`, test folders): Alien Boy without a plan → take of 37 MB →
+  analysed in the background → 303 notes, 8 phrases, results screen matches, 96,135 (video: 96,134) → "learned";
+  replayed again → advice, first note within 4 ms, sync offset −15 ms. Basket Case against the plan of the broken
+  take (76 notes, phrase 2 lost, left from the pause menu) → "its plan is incomplete, learning it again", window
+  counts down to phrase 2 → new take merged with the old one (99 % of the notes paired) → 226 notes, 7 phrases,
+  66,593 (video: 66,592), status unchecked only because that video shows STATS for under 2 s at its very end.
+- The results strip is recorded every 2 s: STATS must stay open for a few seconds (the window says "reading the
+  results ..." and goes back to Waiting when it has them).
+- Captures made before v0.7 hold the HUD text only while the highway is on: replayed, their song "ends" at the
+  first break. That is the old file, not the watch.
+- First song learned in game (Congratulations, 2026-12-14, 102 fps): 590 notes, the game 591. The missing one:
+  two notes in one lane ~70 ms apart (lane 4, 99.1 s) overlap on the scan row and make one pulse; the player's
+  two presses hit both. Not fixed (1 note in 591).
+- Not handled: learning from a run with Overdrive. Measured on the Alien Boy plan run against the video: 13 of
+  the 14 missing notes are inside Overdrive windows, all in the outer lanes; glowing notes are paler there
+  (whiteness 0.78 → 0.42, 4 read as not glowing); the bar check is void because the bar drains. Also not
+  handled: two difficulties of one song and instrument (one folder), a song restarted from the pause menu.
 
 ## Overlay
 Sync from the screen (default when DXGI works and the screen is 1920×1080): the first live note sets the clock

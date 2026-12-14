@@ -317,15 +317,127 @@ public class GdiSource : IScreenSource
     public void Dispose() { DeleteObject(dib); DeleteDC(mem); ReleaseDC(IntPtr.Zero, screen); }
 }
 
+// ------------------------------------------------------------------------------------------------ song start / end
+// When does a song start and end on the screen (the overlay's automatic mode)? Pure logic, fed by the capture loop.
+// Start: the highway (hit-line rings) appears. End: the highway has been gone for EndHighwayS AND the white HUD
+// title (bottom left) for EndTextS, with no pause menu open. The title stays on screen through the breaks inside a
+// song, where the highway is hidden (Basket Case: 28 s near the end), and goes away after the song.
+public class SongWatch
+{
+    public const int Started = 1, Ended = 2, Dropped = 3;   // Dropped: the highway went away before any note came
+    public double EndHighwayS = 3.0, EndTextS = 2.0;
+    public bool InSong; public double StartT = double.NaN;
+    double hwGone = double.NaN, textGone = double.NaN; bool note;
+
+    public void Note() { note = true; }
+
+    public int Feed(double t, bool highway, bool hudText, bool pause)
+    {
+        if (!InSong)
+        {
+            if (!highway) return 0;
+            InSong = true; StartT = t; note = false; hwGone = double.NaN; textGone = t;
+            return Started;
+        }
+        if (highway) hwGone = double.NaN; else if (double.IsNaN(hwGone)) hwGone = t;
+        if (hudText) textGone = double.NaN; else if (double.IsNaN(textGone)) textGone = t;
+        if (pause)
+        {   // the menu hides the highway and the HUD while the song runs on: no time counts towards the end
+            if (!double.IsNaN(hwGone)) hwGone = t;
+            if (!double.IsNaN(textGone)) textGone = t;
+            return 0;
+        }
+        if (double.IsNaN(hwGone) || t - hwGone < EndHighwayS || double.IsNaN(textGone) || t - textGone < EndTextS) return 0;
+        InSong = false;
+        return note ? Ended : Dropped;
+    }
+}
+
+// what a strip of the screen shows (the tests of signals.frame_state and hud.text_mask)
+public static class HudLook
+{
+    // white HUD text: share of pixels that are bright and colourless
+    public static double TextShare(byte[] bgr)
+    {
+        int n = bgr.Length / 3, hit = 0;
+        for (int k = 0; k < bgr.Length; k += 3)
+        {
+            int lo = Math.Min(bgr[k], Math.Min(bgr[k + 1], bgr[k + 2])), hi = Math.Max(bgr[k], Math.Max(bgr[k + 1], bgr[k + 2]));
+            if (lo > 150 && hi - lo < 60) hit++;
+        }
+        return n > 0 ? (double)hit / n : 0;
+    }
+
+    // Rows y0..y1 and columns x0..x1 of a BGR strip (`w` pixels wide), enlarged `scale` times (bilinear), inside a
+    // border -> BGRA for the Windows OCR. mask: white HUD text becomes black on white (as hud.py prepares its
+    // crops); otherwise the strip's own colours on black (the instrument name is purple).
+    public static byte[] OcrImage(byte[] bgr, int w, int x0, int y0, int x1, int y1, int scale, bool mask, int bx, int by,
+                                  out int W, out int H)
+    {
+        int cw = x1 - x0, ch = y1 - y0;
+        W = cw * scale + 2 * bx; H = ch * scale + 2 * by;
+        var o = new byte[W * H * 4];
+        byte fill = mask ? (byte)255 : (byte)0;
+        for (int i = 0; i < o.Length; i += 4) { o[i] = o[i + 1] = o[i + 2] = fill; o[i + 3] = 255; }
+        var v = new int[3];
+        for (int Y = 0; Y < ch * scale; Y++)
+        {
+            double sy = (Y + 0.5) / scale - 0.5; int ya = (int)Math.Floor(sy); double fy = sy - ya;
+            int yA = y0 + Math.Min(ch - 1, Math.Max(0, ya)), yB = y0 + Math.Min(ch - 1, Math.Max(0, ya + 1));
+            for (int X = 0; X < cw * scale; X++)
+            {
+                double sx = (X + 0.5) / scale - 0.5; int xa = (int)Math.Floor(sx); double fx = sx - xa;
+                int xA = x0 + Math.Min(cw - 1, Math.Max(0, xa)), xB = x0 + Math.Min(cw - 1, Math.Max(0, xa + 1));
+                int p = ((Y + by) * W + X + bx) * 4, lo = 255, hi = 0;
+                for (int c = 0; c < 3; c++)
+                {
+                    double top = (1 - fx) * bgr[(yA * w + xA) * 3 + c] + fx * bgr[(yA * w + xB) * 3 + c];
+                    double bot = (1 - fx) * bgr[(yB * w + xA) * 3 + c] + fx * bgr[(yB * w + xB) * 3 + c];
+                    v[c] = (int)((1 - fy) * top + fy * bot + 0.5);
+                    lo = Math.Min(lo, v[c]); hi = Math.Max(hi, v[c]);
+                }
+                if (!mask) { o[p] = (byte)v[0]; o[p + 1] = (byte)v[1]; o[p + 2] = (byte)v[2]; }
+                else if (lo > 150 && hi - lo < 60) o[p] = o[p + 1] = o[p + 2] = 0;
+            }
+        }
+        return o;
+    }
+
+    // the player's pause menu: a uniform dark navy bar at the top right and the yellow-underlined tab at the top left
+    public static bool Pause(byte[] bar, byte[] tab)
+    {
+        int n = bar.Length / 3; if (n == 0 || tab.Length == 0) return false;
+        var sum = new double[3]; var sq = new double[3];
+        for (int k = 0; k < bar.Length; k++) { sum[k % 3] += bar[k]; sq[k % 3] += (double)bar[k] * bar[k]; }
+        double sd = 0;
+        for (int c = 0; c < 3; c++) { sum[c] /= n; sd = Math.Max(sd, Math.Sqrt(Math.Max(0, sq[c] / n - sum[c] * sum[c]))); }
+        if (!(sum[0] > 40 && sum[1] < 30 && sum[2] < 30 && sd < 10)) return false;
+        int yellow = 0;
+        for (int k = 0; k < tab.Length; k += 3) if (tab[k + 1] > 200 && tab[k + 2] > 200 && tab[k] < 120) yellow++;
+        return yellow > 0.8 * (tab.Length / 3);
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ recorder
+// One capture thread; the strips go to takes (one .fcap each, with its own writer thread). A recorder made with a
+// path records one take from Start() to Stop(). Without a path (the automatic mode) it runs all the time, watches for
+// songs (Watch) and records one take per song: from the highway's first frame until CloseTake(), the next song or Stop().
 public class Recorder
 {
     public const double NoHighwayS = 3.0;
     readonly IScreenSource src; readonly CapRegion[] regions; readonly Stopwatch sw;
-    readonly BlockingCollection<byte[]> queue = new BlockingCollection<byte[]>(4000);
-    Thread capT, writeT; volatile bool running;
-    readonly Stream file; readonly GZipStream gz;
-    public readonly string Path;
+    Thread capT; volatile bool running;
+    readonly byte[] head; readonly string firstPath;
+
+    class Take
+    {
+        public string Path, Mode; public Stream File; public GZipStream Gz; public Thread Writer; public long BytesIn;
+        public readonly BlockingCollection<byte[]> Queue = new BlockingCollection<byte[]>(4000);
+    }
+    volatile Take take; string lastPath = "";
+    readonly List<Thread> writers = new List<Thread>();
+    public string Path { get { var t = take; return t != null ? t.Path : lastPath; } }
+    public bool Recording { get { return take != null; } }
     // highway detection (rings at the hit line), the same test as signals.frame_state
     public int[] RingX, RingHue; public int RingHalf = 40, MinRings = 4; public CapRegion RingRegion;
     // statistics
@@ -336,18 +448,31 @@ public class Recorder
     public bool Seen { get { return seen; } }
     public string Method { get { return src.Method; } }
     public string GpuPriority { get { var d = src as DxgiSource; return d != null ? d.GpuPriority : "-"; } }
-    public long FileBytes { get { try { return file.Length; } catch { return 0; } } }
+    public long FileBytes { get { var t = take; try { return t != null ? t.File.Length : 0; } catch { return 0; } } }
     double goneSince = 0;          // the highway is "gone" until the rings are seen
     bool seen;
 
-    // extra: more header fields, e.g. "\"lane_vk\": [68, 70], \"od_vk\": 32, " (with the trailing comma)
+    // automatic mode: one take per song
+    public SongWatch Watch;                          // set before Start(): songs start and end takes
+    public Func<string> NewPath;                     // file of the next take
+    public Action<double> SongStart;                 // (t) on the capture thread, the take is open
+    public Action<double, bool> SongEnd;             // (t, dropped: no note was seen); the take stays open for the results
+    public Action<double> Tick;                      // ~5 times a second, after the strips below were read
+    public Action<string, string> TakeClosed;        // (path, mode) on the take's writer thread, the file is closed
+    public volatile string TakeMode;                 // written into the take when it closes ("learn" / "play" / "drop")
+    public volatile byte[] HudText, HudInstrument, Results;   // the latest strips (BGR), for the overlay's OCR
+    public CapRegion HudTextRegion, HudInstrumentRegion, ResultsRegion, PauseBarRegion, PauseTabRegion;
+    public volatile bool HasHudText, Paused;
+    public double TextShareMin = 0.005;
+    double lookT = -1e9, slowT = -1e9; volatile bool closeReq;
+
+    // extra: more header fields, e.g. "\"lane_vk\": [68, 70], \"od_vk\": 32, " (with the trailing comma);
+    // path null = the automatic mode (takes are opened by Watch)
     public Recorder(IScreenSource source, CapRegion[] regs, string path, Stopwatch clock, int width, int height, string extra)
     {
-        src = source; regions = regs; sw = clock; Path = path;
+        src = source; regions = regs; sw = clock; firstPath = path;
         var dx = source as DxgiSource;
         if (dx != null) dx.SetRegions(regs);
-        file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 20);
-        gz = new GZipStream(file, CompressionLevel.Fastest);
         var sb = new StringBuilder("{\"format\": \"fodcap\", \"version\": 1, \"width\": " + width + ", \"height\": " + height
             + ", \"method\": \"" + source.Method + "\", " + (extra ?? "") + "\"regions\": [");
         for (int i = 0; i < regs.Length; i++)
@@ -355,19 +480,56 @@ public class Recorder
             var r = regs[i];
             sb.Append((i > 0 ? ", " : "") + "{\"id\": " + r.Id + ", \"name\": \"" + r.Name + "\", \"y0\": " + r.Y0 + ", \"y1\": " + r.Y1
                 + ", \"x0\": " + r.X0 + ", \"x1\": " + r.X1 + ", \"step\": " + r.Step + "}");
+            if (r.Name == "hud_text") HudTextRegion = r; else if (r.Name == "hud_instrument") HudInstrumentRegion = r;
+            else if (r.Name == "results") ResultsRegion = r; else if (r.Name == "pause_bar") PauseBarRegion = r;
+            else if (r.Name == "pause_tab") PauseTabRegion = r;
         }
         sb.Append("]}\n");
-        byte[] head = Encoding.UTF8.GetBytes(sb.ToString());
-        gz.Write(head, 0, head.Length);
+        head = Encoding.UTF8.GetBytes(sb.ToString());
+        if (!string.IsNullOrEmpty(path)) BeginTake(path);     // the file exists as soon as the recorder does
     }
 
     public void Start()
     {
         if (Live != null && RingRegion != null) Live.Gate = () => Rings >= MinRings;
         running = true;
-        writeT = new Thread(WriteLoop); writeT.IsBackground = true; writeT.Start();
         capT = new Thread(CaptureLoop); capT.IsBackground = true; capT.Priority = ThreadPriority.AboveNormal; capT.Start();
     }
+
+    void BeginTake(string path)
+    {
+        var t = new Take { Path = path };
+        t.File = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 20);
+        t.Gz = new GZipStream(t.File, CompressionLevel.Fastest);
+        t.Gz.Write(head, 0, head.Length);
+        foreach (var r in regions) { r.Count = 0; r.Last = -1e9; }
+        seen = double.IsNaN(goneSince);
+        TakeMode = null; closeReq = false;
+        t.Writer = new Thread(() => WriteLoop(t)); t.Writer.IsBackground = true; t.Writer.Start();
+        lock (writers) { writers.RemoveAll(w => !w.IsAlive); writers.Add(t.Writer); }
+        lastPath = path; take = t;
+    }
+
+    // ends the take: its mode goes in as a note record (source.py: id 254), the writer thread closes the file
+    Take EndTake()
+    {
+        var t = take; if (t == null) return null;
+        take = null;
+        t.Mode = TakeMode ?? "";
+        if (t.Mode != "")
+        {
+            byte[] js = Encoding.UTF8.GetBytes("{\"mode\": \"" + t.Mode + "\"}");
+            var rec = new byte[11 + js.Length];
+            rec[0] = 254; BitConverter.GetBytes(LastT).CopyTo(rec, 1); BitConverter.GetBytes((ushort)js.Length).CopyTo(rec, 9);
+            js.CopyTo(rec, 11);
+            try { t.Queue.Add(rec); } catch (InvalidOperationException) { }
+        }
+        t.Queue.CompleteAdding();
+        return t;
+    }
+
+    // the overlay has what it needs of the song (results seen, or it waited long enough): close the take
+    public void CloseTake() { closeReq = true; }
 
     public void Key(double t, int vk, bool down)
     {
@@ -377,12 +539,42 @@ public class Recorder
         Add(rec);
     }
 
-    // key-poll threads may still call Key() while Stop() runs: after CompleteAdding a record is dropped, not thrown
+    // key-poll threads may still call Key() while a take closes: after CompleteAdding a record is dropped, not thrown
     // (an exception on a background thread would end the whole PowerShell process)
     void Add(byte[] rec)
     {
-        try { if (!queue.TryAdd(rec)) Dropped++; }
+        var t = take; if (t == null) return;
+        try { if (!t.Queue.TryAdd(rec)) Dropped++; }
         catch (InvalidOperationException) { }
+    }
+
+    byte[] ReadStrip(CapRegion r)
+    {
+        if (r == null) return new byte[0];
+        var d = new byte[r.Bytes]; src.Read(r, d); return d;
+    }
+
+    // automatic mode: look at the HUD and the pause menu a few times a second, let Watch start and end the takes
+    void WatchSongs(double t)
+    {
+        if (t - lookT >= 0.2)
+        {
+            lookT = t;
+            var txt = ReadStrip(HudTextRegion);
+            HudText = txt; HasHudText = HudLook.TextShare(txt) >= TextShareMin;
+            Paused = HudLook.Pause(ReadStrip(PauseBarRegion), ReadStrip(PauseTabRegion));
+            if (t - slowT >= 1.0) { slowT = t; HudInstrument = ReadStrip(HudInstrumentRegion); Results = ReadStrip(ResultsRegion); }
+            if (Tick != null) Tick(t);
+        }
+        if (closeReq) { closeReq = false; EndTake(); }
+        int ev = Watch.Feed(t, Rings >= MinRings, HasHudText, Paused);
+        if (ev == SongWatch.Started)
+        {
+            EndTake();
+            BeginTake(NewPath());
+            if (SongStart != null) SongStart(t);
+        }
+        else if (ev != 0 && SongEnd != null) SongEnd(t, ev == SongWatch.Dropped);
     }
 
     void CaptureLoop()
@@ -399,20 +591,25 @@ public class Recorder
             try
             {
                 if (RingRegion != null && RingX != null) UpdateHighway(t);
+                if (Watch != null) WatchSongs(t);
                 bool on = double.IsNaN(goneSince), after = seen && !on && t - goneSince >= NoHighwayS;
+                bool rec = take != null;
                 foreach (var r in regions)
                 {
-                    if ((r.When == 1 && !on) || (r.When == 2 && !after)) continue;
-                    if (r.MaxRecords > 0 && r.Count >= r.MaxRecords) continue;
-                    if (r.Fps > 0 && t - r.Last < 1.0 / r.Fps - 1e-6) continue;
-                    var rec = new byte[9 + r.Bytes];
-                    rec[0] = (byte)r.Id; BitConverter.GetBytes(t).CopyTo(rec, 1);
+                    bool live = Live != null && r.Id == LiveRegion;
+                    if (!rec && !live) continue;
+                    bool keep = rec && !((r.When == 1 && !on) || (r.When == 2 && !after))
+                        && !(r.MaxRecords > 0 && r.Count >= r.MaxRecords) && !(r.Fps > 0 && t - r.Last < 1.0 / r.Fps - 1e-6);
+                    if (!keep && !live) continue;
                     var data = new byte[r.Bytes];
                     src.Read(r, data);
-                    Buffer.BlockCopy(data, 0, rec, 9, data.Length);
+                    if (live) Live.Feed(t, data, r.X1 - r.X0, r.Rows);
+                    if (!keep) continue;
+                    var b = new byte[9 + r.Bytes];
+                    b[0] = (byte)r.Id; BitConverter.GetBytes(t).CopyTo(b, 1);
+                    Buffer.BlockCopy(data, 0, b, 9, data.Length);
                     r.Last = t; r.Count++;
-                    if (Live != null && r.Id == LiveRegion) Live.Feed(t, data, r.X1 - r.X0, r.Rows);
-                    Add(rec);
+                    Add(b);
                 }
             }
             catch (Exception e) { Errors++; LastError = e.Message; }
@@ -458,13 +655,20 @@ public class Recorder
         else if (double.IsNaN(goneSince)) goneSince = t;
     }
 
-    void WriteLoop()
+    void WriteLoop(Take t)
     {
-        foreach (var rec in queue.GetConsumingEnumerable())
+        try
         {
-            gz.Write(rec, 0, rec.Length);
-            BytesIn += rec.Length;
+            foreach (var rec in t.Queue.GetConsumingEnumerable())
+            {
+                t.Gz.Write(rec, 0, rec.Length);
+                t.BytesIn += rec.Length; BytesIn += rec.Length;
+            }
         }
+        catch (Exception e) { Errors++; LastError = e.Message; }
+        try { t.Gz.Dispose(); t.File.Dispose(); } catch { }
+        var done = TakeClosed;
+        if (done != null) try { done(t.Path, t.Mode); } catch (Exception e) { Errors++; LastError = e.Message; }
     }
 
     public void Stop()
@@ -472,9 +676,9 @@ public class Recorder
         if (!running) return;
         running = false;
         bool joined = capT == null || capT.Join(3000);
-        queue.CompleteAdding();
-        if (writeT != null) writeT.Join();
-        gz.Dispose(); file.Dispose();
+        EndTake();
+        Thread[] ws; lock (writers) ws = writers.ToArray();
+        foreach (var w in ws) w.Join();              // every take is on disk (and its TakeClosed has run)
         // free the desktop duplication and its GPU textures (every -Learn take makes a new source; leaked ones made
         // DuplicateOutput fail after a few takes). Not while the capture thread may still use it.
         if (joined) src.Dispose();
@@ -488,6 +692,107 @@ public class Recorder
             src.Method, Frames, dur, dur > 0 ? (Frames - 1) / dur : 0, Skipped, Frames > 0 ? CopyMs / Frames : 0, MaxCopyMs,
             Dropped, Errors, Errors > 0 ? " (" + LastError + ")" : "") + (src.Diag != "" ? "\n  " + src.Diag : "");
     }
+}
+
+// ------------------------------------------------------------------------------------------------ replay (tests)
+// A saved .fcap played back as the screen (overlay -Replay: the automatic mode without the game). Every scan record is
+// a frame; the other strips show their latest record, or black when that is older than StaleS (a strip that was
+// not recorded all the time). RealTime: frames come at their own pace on the caller's clock, else as fast as read.
+public class FcapReplay : IScreenSource
+{
+    readonly byte[] raw; readonly int bodyStart;
+    public readonly string HeaderJson;
+    readonly Dictionary<int, List<double>> times = new Dictionary<int, List<double>>();
+    readonly Dictionary<int, List<int>> offs = new Dictionary<int, List<int>>();
+    readonly Dictionary<int, int> size = new Dictionary<int, int>(), cur = new Dictionary<int, int>();
+    readonly Dictionary<int, double> stale = new Dictionary<int, double>();
+    public readonly List<double[]> Keys = new List<double[]>();     // t, vk, down
+    int clockId, frame = -1; double now, shift; Stopwatch clock;
+    public bool RealTime; public double StaleS = 1.5, FromS = 0;
+    public bool Ended { get { return times.ContainsKey(clockId) && frame >= times[clockId].Count - 1; } }
+    public double Duration { get { var t = times[clockId]; return t.Count > 0 ? t[t.Count - 1] - t[0] : 0; } }
+    public string Method { get { return "replay"; } }
+    public string Diag { get { return ""; } }
+
+    public FcapReplay(string path)
+    {
+        var ms = new MemoryStream();
+        try
+        {
+            using (var f = File.OpenRead(path)) using (var gz = new GZipStream(f, CompressionMode.Decompress)) gz.CopyTo(ms);
+        }
+        catch (InvalidDataException) { }             // a capture that was cut off: what came before the cut
+        catch (EndOfStreamException) { }
+        raw = ms.ToArray();
+        int nl = Array.IndexOf(raw, (byte)'\n');
+        if (nl < 0) throw new IOException(path + ": no header");
+        HeaderJson = Encoding.UTF8.GetString(raw, 0, nl); bodyStart = nl + 1;
+    }
+
+    // regs = the regions of the file's header (ids and sizes); clock = the stopwatch RealTime frames are timed on
+    public void Init(CapRegion[] regs, Stopwatch sw)
+    {
+        clock = sw;
+        foreach (var r in regs)
+        {
+            times[r.Id] = new List<double>(); offs[r.Id] = new List<int>(); size[r.Id] = r.Bytes; cur[r.Id] = -1;
+            if (r.Name == "scan") clockId = r.Id;
+        }
+        int pos = bodyStart, n = raw.Length;
+        while (pos + 9 <= n)
+        {
+            int id = raw[pos]; double t = BitConverter.ToDouble(raw, pos + 1); pos += 9;
+            if (id == 255) { if (pos + 3 > n) break; Keys.Add(new[] { t, BitConverter.ToUInt16(raw, pos), raw[pos + 2] }); pos += 3; continue; }
+            if (id == 254) { if (pos + 2 > n) break; pos += 2 + BitConverter.ToUInt16(raw, pos); continue; }
+            if (!size.ContainsKey(id) || pos + size[id] > n) break;
+            times[id].Add(t); offs[id].Add(pos); pos += size[id];
+        }
+        foreach (var kv in times)
+        {   // a strip recorded every 2 s (results) is not stale after 1.5 s: 1.5 x its usual period
+            var d = new List<double>();
+            for (int i = 1; i < kv.Value.Count; i++) d.Add(kv.Value[i] - kv.Value[i - 1]);
+            d.Sort();
+            stale[kv.Key] = Math.Max(StaleS, d.Count > 0 ? 1.5 * d[d.Count / 2] : 0);
+        }
+        var ct = times[clockId];
+        if (ct.Count == 0) throw new IOException("no scan-row records");
+        while (frame + 1 < ct.Count && ct[frame + 1] < FromS) frame++;           // FromS: capture-file time
+        shift = RealTime ? clock.Elapsed.TotalSeconds - ct[Math.Min(ct.Count - 1, frame + 1)] : 0;
+    }
+
+    // file time -> the time Next() reports (RealTime: on the caller's clock)
+    public double Shift { get { return shift; } }
+
+    public bool Next(int timeoutMs, out double t, out int skipped)
+    {
+        t = 0; skipped = 0;
+        var ct = times[clockId];
+        if (frame + 1 >= ct.Count) { Thread.Sleep(timeoutMs); return false; }
+        double due = ct[frame + 1] + shift;
+        if (RealTime)
+        {
+            double wait = due - clock.Elapsed.TotalSeconds;
+            if (wait > timeoutMs / 1000.0) { Thread.Sleep(timeoutMs); return false; }
+            if (wait > 0.002) Thread.Sleep((int)(wait * 1000) - 1);
+            while (clock.Elapsed.TotalSeconds < due) Thread.SpinWait(50);
+        }
+        frame++; now = ct[frame]; t = due;
+        return true;
+    }
+
+    public void Read(CapRegion r, byte[] dst)
+    {
+        List<double> ts;
+        if (!times.TryGetValue(r.Id, out ts) || size[r.Id] != dst.Length) { Array.Clear(dst, 0, dst.Length); return; }
+        int k = cur[r.Id];
+        while (k + 1 < ts.Count && ts[k + 1] <= now + 1e-9) k++;
+        cur[r.Id] = k;
+        if (k < 0 || now - ts[k] > stale[r.Id]) { Array.Clear(dst, 0, dst.Length); return; }
+        Buffer.BlockCopy(raw, offs[r.Id][k], dst, 0, dst.Length);
+    }
+
+    public void Done() { }
+    public void Dispose() { }
 }
 
 // ------------------------------------------------------------------------------------------------ live note onsets

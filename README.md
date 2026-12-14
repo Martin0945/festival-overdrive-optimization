@@ -18,7 +18,24 @@ Built as a fun side project using Claude Code.
 - Overlay: Windows PowerShell 5.1 (ships with Windows), Windows 10 2004 or newer. The game must run in *Windowed
   Fullscreen* mode at 1920×1080.
 
-## A new song
+## Just play (automatic mode)
+`.\overlay.cmd` (or `sh overlay.sh`, or a double click on `overlay.cmd`) opens one window that stays up while you play:
+- **A song it does not know is learned.** Play it without Overdrive, complete every phrase, do not pause, and open
+  STATS on the results screen. The overlay records a few strips of the screen (40–80 MB, `data/live_*.fcap`) and
+  analyses them in the background while you go on playing; the window shows the result.
+- **A song it knows gets advice:** the activations of its plan, synced to the notes on the screen.
+- The song is recognised by the title and instrument in the HUD (Windows built-in OCR, scrolling titles too). When
+  the text cannot be read, the first 10–20 notes are compared with the known charts. If the notes on the screen
+  do not fit the plan of the named song (another difficulty), there is no advice and the song is learned.
+- **A take that went wrong is not lost.** A broken phrase, a note count that differs from the results screen or a
+  pause marks the plan *incomplete*. You still get advice from it (the real Overdrive bar holds at least what the
+  plan counts on); press F8 during the song to learn it again instead (the window counts down to the phrases that
+  were lost). The takes are merged – every phrase comes from a take in which you completed it. A worse take never
+  replaces a better plan.
+- F8 = learn this song again (before a song: the next one), F10 = close. `-Safe` / `-Robust` choose the plan,
+  `-Log` keeps the key log and the screen strips of songs played with advice.
+
+## A new song from a video, or one song by name
 1. Record a run of the song (1920×1080, 60 fps, solo, **do not activate Overdrive**). Complete every phrase and
    do not pause (the song keeps running under the pause menu). No trimming needed: the lobby, breaks and the
    results screen are recognised and left out. If a phrase was not completed (the Overdrive bar did not grow),
@@ -34,11 +51,13 @@ Built as a fun side project using Claude Code.
    matter (without OCR, e.g. outside Windows, the folder is named after it). If the recording continues to the
    results screen and you open the details (STATS panel with "Total notes"), the note count is checked
    automatically; otherwise compare the printed number of notes, chords and phrases with the game. Lead and drums use a 4x multiplier; Lead has its own point values (`instruments` in config.json; drums not measured yet). Options: `--timesig 3/4` (measure numbers only), `--bpm 120` (instead of the automatic
-   tempo), `--name`, `--debug`, `--safe-pause 1` (gap that counts as a pause for the safe plan, default 0.5 s).
+   tempo), `--name`, `--debug`, `--safe-pause 1` (gap that counts as a pause for the safe plan, default 0.5 s),
+   `--merge data/other.mp4 ...` (other recordings of the same song: a phrase broken here is taken from one of them).
 
-   **Without a video (live capture):** `.\overlay.cmd -Learn` (or `sh overlay.sh -Learn`), start the song, press F8
+   **Without a video, one take by hand:** `.\overlay.cmd -Learn` (or `sh overlay.sh -Learn`), start the song, press F8
    in the lobby or during the countdown, play it as for a recording, open STATS on the results screen, then F10.
-   The overlay records only a few strips of the screen (about 40 MB, `data/live_*.fcap`) and runs step 2 on them.
+   The overlay records only a few strips of the screen (about 40 MB, `data/live_*.fcap`) and runs step 2 on them
+   (the automatic mode above does the same without F8 and F10).
    Your key presses also measure how long a note takes to the hit line, for the screen sync (`songs/settings.json`).
    Learning a song again keeps the older takes until a new one passes the checks (note count matches the results
    screen, no warning); then the older takes of that song are deleted.
@@ -47,8 +66,8 @@ Built as a fun side project using Claude Code.
    ```bash
    sh overlay.sh beanie_tap_vocals   # from WSL
    ```
-   or `.\overlay.cmd beanie_tap_vocals` in Windows. Without a name (or by double-clicking `overlay.cmd`) the newest song is used;
-   an unknown name lists the available songs. F8 = get ready (before the song), F10 = close. The overlay syncs to
+   or `.\overlay.cmd beanie_tap_vocals` in Windows. Without a name the automatic mode starts (with `-NoCapture`, or
+   when the screen cannot be captured, the newest song is used); an unknown name lists the available songs. F8 = get ready (before the song), F10 = close. The overlay syncs to
    the notes it sees on the screen (with `-NoCapture`, or when the screen cannot be read, to your key presses on
    D F J K L). `-Safe` uses the **safe plan**: Overdrive is activated only while you hold a long
    note or on the first note after a pause between notes, never in the middle of a fast passage (unless the bar is

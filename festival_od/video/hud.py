@@ -250,8 +250,8 @@ def read_song_info(video: str, times: Sequence[float], log: Callable[[str], None
 
 # results screen after the song: the STATS panel ("Total notes 339", "Perfect notes 180 (53%)", ...), 1920x1080
 STATS = (480, 840, 560, 880)                                   # (y0, y1, x0, x1) of the whole panel
-STAT_ROWS = {"total": 545, "perfect": 582, "good": 619}        # row centre y; the value cell is x 738-878
-# (the "0 (0%)" of Missed notes is not read by the OCR: missed = total - perfect - good)
+STAT_ROWS = {"total": 545, "perfect": 582, "good": 619, "missed": 656, "streak": 730}   # row centre y; value x 738-878
+# (the OCR does not read the "0 (0%)" of Missed notes: then missed = total - perfect - good)
 
 
 def _white_on_black(crop, scale):
@@ -295,7 +295,7 @@ def read_results(video: str, start_s: float, max_s: float = 120.0) -> Tuple[Opti
     shown = [f for f, lines in zip(frames, res) if "total notes" in " ".join(lines).lower()]
     if not shown:
         return None, "the results screen with its STATS panel is not in the recording"
-    shown = shown[-3:]                                           # the panel is static; a few frames for a vote
+    shown = shown[-5:]                                           # the panel is static; a few frames for a vote
     # two scales: the OCR drops some short cells at one of them ("461" read only at x2 on Die With A Smile)
     cells = [_white_on_black(f[y - 17:y + 17, 738:878], s) for s in (3, 2) for f in shown for y in STAT_ROWS.values()]
     res, why = ocr_images(video, cells)
@@ -306,11 +306,28 @@ def read_results(video: str, start_s: float, max_s: float = 120.0) -> Tuple[Opti
         n = first_int(" ".join(lines))
         if n is not None:
             votes[list(STAT_ROWS)[i % len(STAT_ROWS)]][n] += 1
-    out = {k: v.most_common(1)[0][0] for k, v in votes.items() if v}
-    if "total" not in out:
+    out = results_from_votes(votes)
+    if out is None:
         return None, "the STATS panel was found but its note count could not be read"
-    if "perfect" in out and "good" in out and out["perfect"] + out["good"] <= out["total"]:
-        out["missed"] = out["total"] - out["perfect"] - out["good"]
-    else:                                                        # a breakdown that does not add up is left out
-        out = {"total": out["total"]}
     return out, ""
+
+
+def results_from_votes(votes: Dict[str, Counter]) -> Optional[Dict[str, int]]:
+    """OCR readings of the STATS cells {row: Counter(value)} -> dict(total, perfect, good[, missed]) or None.
+    One reading of the total can be wrong in a digit ("591" read as "691" in one of six cells on Congratulations,
+    where Perfect 328 + Good 263 = 591 and Missed 0), so the total is checked against the other cells: it must be at
+    least the longest streak, and a reading equal to Perfect + Good + Missed (Missed 0 when its cell was not read)
+    wins over a more frequent one."""
+    top = {k: v.most_common(1)[0][0] for k, v in votes.items() if v}
+    p, g, m = top.get("perfect"), top.get("good"), top.get("missed")
+    totals = Counter({n: c for n, c in votes.get("total", Counter()).items() if n >= top.get("streak", 0)})
+    whole = p + g + (m or 0) if p is not None and g is not None else None
+    if whole is not None and (whole in totals or (not totals and m is not None)):
+        total = whole                                   # the cells agree (or the total was not read at all)
+    elif totals:
+        total = totals.most_common(1)[0][0]
+    else:
+        return None
+    if p is not None and g is not None and p + g <= total:
+        return dict(total=total, perfect=p, good=g, missed=total - p - g)
+    return dict(total=total)                            # a breakdown that does not add up is left out

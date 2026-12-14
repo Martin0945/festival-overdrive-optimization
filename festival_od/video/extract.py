@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+from types import SimpleNamespace
 from typing import Callable, Optional, Tuple
 
 import numpy as np
@@ -17,8 +19,19 @@ def fmt_video_time(sec: float) -> str:
 
 def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Optional[str] = None,
                   timesig: Tuple[int, int] = (4, 4), start: float = 0.0, end: Optional[float] = None,
-                  song_start: Optional[float] = None, log: Callable[[str], None] = print):
-    """Returns (chart, events, stats, times, colors). Raises ValueError with a readable message on failure."""
+                  song_start: Optional[float] = None, log: Callable[[str], None] = print, merge=()):
+    """Returns (chart, events, stats, times, colors). Raises ValueError with a readable message on failure.
+    `merge` = other recordings of the same song (see chart_of)."""
+    take = read_take(video, cfg, start, end, log)
+    chart = chart_of(take, cfg, bpm, tempo_map_file, timesig, song_start, log, merge)
+    return chart, take.events, take.stats, take.times, take.colors
+
+
+def read_take(video: str, cfg: VideoConfig, start: float = 0.0, end: Optional[float] = None,
+              log: Callable[[str], None] = print):
+    """One recording up to its notes -> namespace(video, times, colors [highway frames only], all_t, bar [every
+    frame], song, beat_lines, grid, events, stats, phrases [as this take shows them, see phrases_of]).
+    Raises ValueError when no notes are found."""
     from .capture import read_colors
     log("Reading video ...")
     times, colors, wide, state = read_colors(video, cfg, start, end)
@@ -56,6 +69,34 @@ def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Opti
         log("Beat grid: too few beat lines found (they may be too faint at this scan row)")
     if not events:
         raise ValueError("No notes detected. Check the scan line / lane x-ranges with the 'frame' command.")
+    take = SimpleNamespace(video=video, times=times, colors=colors, all_t=all_t, bar=bar, song=song,
+                           beat_lines=beat_lines, grid=grid, events=events, stats=stats)
+    take.phrases = phrases_of(take, cfg)
+    return take
+
+
+def phrases_of(take, cfg: VideoConfig):
+    """The phrases the take's notes show (build_chart's phrase_info), each with its Overdrive bar check
+    `bar` = (fill before, fill after, ok) from phrase_bar, or None when the bar is not on screen."""
+    info = build_chart(take.events, [(0.0, 120.0)], cfg=cfg).phrase_info
+    bar_ok = bool(np.any(take.bar > 0.05))
+    for ph in info:
+        ph["bar"] = phrase_bar(take.all_t, take.bar, ph["end_s"]) if bar_ok else None
+    return info
+
+
+def chart_of(take, cfg: VideoConfig, bpm="auto", tempo_map_file: Optional[str] = None,
+             timesig: Tuple[int, int] = (4, 4), song_start: Optional[float] = None,
+             log: Callable[[str], None] = print, merge=()):
+    """Take (read_take) -> Chart with `warnings`, `song_states`, `lost` (numbers of the phrases not completed) and
+    `borrowed` (names of the other takes a phrase was taken from).
+
+    `merge` = other takes of the same song, as recordings (paths) or read takes: a phrase broken in this take is
+    taken from a take where it is whole (merge.py). A phrase counts as lost only when the Overdrive bar failed to
+    jump after it in every take that shows it in this length."""
+    from .merge import merge_glow
+    ids = lambda ph: frozenset(id(e) for e in ph["events"])
+    events, grid, beat_lines, song = take.events, take.grid, take.beat_lines, take.song
     if tempo_map_file:
         with open(tempo_map_file, encoding="utf-8") as fh:
             tempo_map = [tuple(x) for x in json.load(fh)]
@@ -72,6 +113,21 @@ def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Opti
             log(f"Using tempo {grid['bpm']:.2f} BPM from the beat lines")
     else:
         tempo_map = [(0.0, float(bpm))]
+    own = [(ids(p), p) for p in take.phrases]             # the phrases as this take alone shows them
+    others = []                                           # (name, [(the phrase as a set of this take's notes, phrase)])
+    for m in merge:
+        name = os.path.basename(m if isinstance(m, str) else m.video)
+        try:
+            other = read_take(m, cfg, log=lambda msg: None) if isinstance(m, str) else m
+        except (OSError, ValueError) as err:
+            log(f"Other take {name}: not used ({err})")
+            continue
+        spans, fit = merge_glow(events, other.events, other.phrases)
+        if spans is None:
+            log(f"Other take {name}: not used, only {fit * 100:.0f}% of the notes fit (another song or difficulty?)")
+        else:
+            log(f"Other take {name}: {fit * 100:.0f}% of the notes fit, {len(other.phrases)} phrases")
+            others.append((name, list(zip(spans, other.phrases))))
     chart = build_chart(events, tempo_map, timesig, cfg, song_start)
     n_single = sum(max(1, len(n.lanes)) for n in chart.notes)
     chords = sum(len(n.lanes) > 1 for n in chart.notes)
@@ -80,19 +136,32 @@ def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Opti
         f"{sum(1 for n in chart.notes if n.length > 0)}  glowing pulses: {n_od}  phrases: {len(chart.phrases)}")
     hist, _ = np.histogram([e.white for e in events], bins=10, range=(0, 1))
     log(f"Whiteness histogram (0.0-1.0 in steps of 0.1; glow threshold {cfg.od_whiteness}): {hist.tolist()}")
-    info = getattr(chart, "phrase_info", [])
-    bar_ok = bool(np.any(bar > 0.05))
-    lost = []
-    for i, ph in enumerate(info, 1):
+    lost, borrowed = [], []
+    for i, ph in enumerate(chart.phrase_info, 1):
+        # every take that shows the phrase in this length, this take first
+        span = ids(ph)
+        shown = [("", p) for s, p in own if s == span]
+        shown += [(name, p) for name, phrases in others for s, p in phrases if s == span]
         note = ""
-        if bar_ok:
-            a, b, ok = phrase_bar(all_t, bar, ph["end_s"])
-            note = f"  Overdrive bar {a * 100:.0f}% -> {b * 100:.0f}%"
-            if ok is False:
+        if shown:
+            name, p = next((x for x in shown if x[1]["bar"] and x[1]["bar"][2]), shown[0])
+            if name:
+                here = sum(q["notes"] for s, q in own if s <= span)
+                note += (f"  completed in {name}" if shown[0][0] == "" else
+                         f"  taken from {name} (this take had {here} glowing notes)")
+                if name not in borrowed:
+                    borrowed.append(name)
+            if p["bar"]:
+                a, b, ok = p["bar"]
+                note += f"  Overdrive bar {a * 100:.0f}% -> {b * 100:.0f}%"
+                if ok is None:
+                    note += " (full, cannot check)"
+            if all(q["bar"] and q["bar"][2] is False for _, q in shown):
                 note += "  NOT COMPLETED"
                 lost.append(i)
-            elif ok is None:
-                note += " (full, cannot check)"
+        else:                                             # pieced together from takes that all broke it
+            note = "  NOT COMPLETED in any take"
+            lost.append(i)
         log(f"  phrase {i:2d}: video {fmt_video_time(ph['start_s'])} - {fmt_video_time(ph['end_s'])}  "
             f"({ph['notes']} glowing notes){note}")
     chart.warnings = check_pauses(song, events, cfg, log) if song else []
@@ -108,11 +177,11 @@ def extract_chart(video: str, cfg: VideoConfig, bpm="auto", tempo_map_file: Opti
         if drift:
             warn(tempo_warning(drift, grid["bpm"]))
     if lost:
-        warn(f"WARNING: phrase {', '.join(map(str, lost))} did not fill the Overdrive bar - a glowing note was missed, "
-             f"so the phrase is shorter than in the game (or missing). The plan is probably wrong: record the song "
-             f"again and complete every phrase.")
-    chart.song_states = song
-    return chart, events, stats, times, colors
+        warn(f"WARNING: phrase {', '.join(map(str, lost))} did not fill the Overdrive bar"
+             f"{' in any take' if others else ''} - a glowing note was missed, so the phrase is shorter than in the "
+             f"game (or missing). The plan is probably wrong: record the song again and complete every phrase.")
+    chart.song_states, chart.lost, chart.borrowed = song, lost, borrowed
+    return chart
 
 
 def tempo_warning(drift, bpm: float) -> str:

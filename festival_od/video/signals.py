@@ -93,6 +93,7 @@ class Event:
     length_s: float = 0.0
     peak: float = 0.0     # strongest colour change seen on the scan line
     lift: bool = False    # grey triangle split off the note in front of it
+    glow: bool = False    # glowing in another take of the song (merge.py): the phrase was broken before it here
 
 
 # ------------------------------------------------------------------ frames
@@ -624,7 +625,7 @@ def build_chart(events: List[Event], tempo_map, timesig=(4, 4), cfg: Optional[Vi
         notes.append(Note(round(b, 5), round(length, 5), tuple(sorted({e.lane for e in g}))))
         whites.append(float(np.mean([e.white for e in g])))
         times_s.append(float(np.mean([e.time for e in g])))
-    od = [w >= cfg.od_whiteness for w in whites]
+    od = [w >= cfg.od_whiteness or any(e.glow for e in g) for w, g in zip(whites, groups)]
     for i in range(1, len(notes) - 1):       # a pale note between two glowing ones is glowing too
         if not od[i] and whites[i] >= cfg.od_whiteness_soft and whites[i - 1] >= cfg.od_whiteness \
                 and whites[i + 1] >= cfg.od_whiteness:
@@ -642,7 +643,8 @@ def build_chart(events: List[Event], tempo_map, timesig=(4, 4), cfg: Optional[Vi
             return
         nxt = notes[i_end].beat if i_end < len(notes) else notes[last].beat + 1.0
         phrases.append((notes[start].beat, notes[last].beat + min(0.25, 0.5 * max(nxt - notes[last].beat, 0.0))))
-        info.append(dict(start_s=times_s[start], end_s=times_s[last], notes=last - start + 1))
+        info.append(dict(start_s=times_s[start], end_s=times_s[last], notes=last - start + 1,
+                         events=[e for g in groups[start:last + 1] for e in g]))
         start = last = None
 
     for i, n in enumerate(notes):

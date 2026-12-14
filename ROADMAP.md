@@ -49,11 +49,19 @@ Every version can be released on its own and verified with one or two runs in th
 - *(done)* In game with a plan and `-Log`: screen sync, all 8 activations within ±60 ms (Alien Boy)
 
 ## v0.7.0-beta – one program, two modes
-- Start one program and play: an unknown song is **learned**, a known song (OCR or note fingerprint) gets
-  **advice**
-- A broken run (lost phrase, pause) is detected; the program offers to learn again or to merge runs: every
-  phrase is taken from a run in which it was completed
-- **Verify:** new song, second run, then another known song – no manual steps
+- *(done)* Start one program (`overlay.cmd` without a song) and play: an unknown song is **learned** (recorded, then
+  analysed in the background), a known song gets **advice**. The song is recognised by the HUD text (title +
+  instrument, scrolling titles too); when the text cannot be read, by its first 10–20 notes
+- *(done)* A broken take (lost phrase, wrong note count, pause) marks the plan *incomplete*; it still gives advice
+  (F8 = learn the song again) and the takes are **merged**: every phrase is taken from a take in which it was completed. A worse take
+  never replaces a better plan
+- *(done)* Without the game: the six recordings replayed as the screen (`overlay -Replay`) – song start as in the
+  analysis, breaks do not end the song, every song recognised from the text within 5 s and from the notes alone,
+  no song mistaken for another; Basket Case with phrase 2 broken + the full run → phrase 2 restored
+- Left out: learning from a run with Overdrive (the highway looks different during an activation: notes in the
+  outer lanes are missed, glowing notes are paler) and restoring a broken phrase from a single take
+- **Verify in game:** new song, second run, then another known song – no manual steps; a song with a phrase
+  broken on purpose, then played again
 
 ## v0.8.0-beta – target note marked on the highway
 - Transparent full-screen window: a ring follows the target note from the top of the highway to the hit line

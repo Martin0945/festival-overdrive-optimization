@@ -6,7 +6,9 @@ detection code reads the same pixels as from a video.
 
 File format (gzip): one JSON header line {"format": "fodcap", "version": 1, "width", "height", "regions": [...]},
 each region {"id", "name", "y0", "y1", "x0", "x1", "step"} (rows y0, y0+step, ... < y1; columns x0 .. x1-1), then
-records: <u8 id><f64 time s> + the region's BGR bytes (rows x width x 3); id 255 = a key: <u16 virtual key><u8 down>.
+records: <u8 id><f64 time s> + the region's BGR bytes (rows x width x 3); id 255 = a key: <u16 virtual key><u8 down>;
+id 254 = a note: <u16 length> + JSON, merged into the header (the overlay's automatic mode knows only after the
+song has started whether the take is "mode": "learn" or "play").
 """
 from __future__ import annotations
 
@@ -21,8 +23,10 @@ import numpy as np
 
 FCAP_EXT = ".fcap"
 KEY_ID = 255
+NOTE_ID = 254
 _HEAD = struct.Struct("<Bd")
 _KEY = struct.Struct("<HB")
+_LEN = struct.Struct("<H")
 
 
 def read_gzip(path: str) -> bytes:
@@ -76,6 +80,10 @@ class FcapWriter:
     def key(self, t: float, vk: int, down: bool) -> None:
         self.f.write(_HEAD.pack(KEY_ID, t) + _KEY.pack(vk, int(down)))
 
+    def note(self, t: float, fields: dict) -> None:
+        data = json.dumps(fields).encode()
+        self.f.write(_HEAD.pack(NOTE_ID, t) + _LEN.pack(len(data)) + data)
+
     def close(self) -> None:
         self.f.close()
 
@@ -115,6 +123,13 @@ class FcapSource:
                 vk, down = _KEY.unpack_from(raw, pos)
                 self.keys.append((t, vk, bool(down)))
                 pos += _KEY.size
+                continue
+            if rid == NOTE_ID:
+                if pos + _LEN.size > n or pos + _LEN.size + _LEN.unpack_from(raw, pos)[0] > n:
+                    break
+                size_n = _LEN.unpack_from(raw, pos)[0]
+                head.update(json.loads(raw[pos + _LEN.size:pos + _LEN.size + size_n]))
+                pos += _LEN.size + size_n
                 continue
             if rid not in self.regions:
                 raise IOError(f"{path}: unknown region id {rid} at byte {pos}")
