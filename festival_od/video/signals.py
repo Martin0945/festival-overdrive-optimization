@@ -282,7 +282,8 @@ def detect_events(times: Sequence[float], colors: np.ndarray, cfg: VideoConfig,
         s = (1 - cfg.signal_mix) * s + cfg.signal_mix * np.abs(d).max(axis=2)
     dw = wide - estimate_background(wide)
     dt = float(np.median(np.diff(t))) if len(t) > 1 else 1 / 60
-    raw, stats = [], []
+    off_beat = lambda x: abs(((x - grid["phase"] + grid["period"] / 2) % grid["period"]) - grid["period"] / 2) >= 0.03
+    lanes, raw, stats = [], [], []
     for lane in range(s.shape[1]):
         sig = s[:, lane]
         quiet = sig[sig < cfg.hi_threshold]              # noise from frames without notes
@@ -295,13 +296,18 @@ def detect_events(times: Sequence[float], colors: np.ndarray, cfg: VideoConfig,
         ps = [p for p in ps if p[4] >= cfg.min_peak_fraction * ref]
         stats.append(dict(lane=lane, pulses=len(ps), weak_rejected=len(weak), noise_sigma=round(sigma, 2),
                           hi=round(hi, 1), lo=round(lo, 1), peak=round(float(sig.max()), 1), ref=round(ref, 1)))
+        lanes.append((ps, hi, [p[4] for p in ps if grid and off_beat(p[0])]))
+    # peak of a typical note, from pulses off the beat only: in a lane with few notes the beat lines are the majority
+    all_off = [x for _, _, off in lanes for x in off]
+    for lane, (ps, hi, off) in enumerate(lanes):
+        off = off if len(off) >= 5 else all_off
+        typical = float(np.median(off)) if len(off) >= 5 else 0.0
         for rise, fall, k0, k1, peak in ps:
             on_grid = False
             # a pulse as strong as a typical note is a note, also on the beat with its neighbours lit (three were lost on
             # Bling-Bang-Bang-Born at 0.97-1.07 of the typical peak; false ones on 4 Raws reach 0.74)
-            if grid and fall - rise < 0.12 and not (ref and peak >= 0.85 * ref):
-                ph = ((rise - grid["phase"] + grid["period"] / 2) % grid["period"]) - grid["period"] / 2
-                on_grid = abs(ph) < 0.03
+            if grid and fall - rise < 0.12 and not (typical and peak >= 0.85 * typical):
+                on_grid = not off_beat(rise)
             if on_grid:
                 # short pulse on a beat: a line crosses ALL lanes at once, a real note mostly one or two
                 win = s[max(0, k0 - 2):k1 + 2]

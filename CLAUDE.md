@@ -9,7 +9,8 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
 - `python3 -m festival_od data/SONG.mp4 [--timesig 3/4] [--name X] [--debug]` → `songs/TITLE_INSTRUMENT/`
   (overlay.json, plan.txt; `--debug` adds chart.mid, events.csv, phrases.png). With a `.mid`/`.chart` it only optimizes.
   A live capture `data/live_*.fcap` (overlay `-Learn`, or a song learned in the automatic mode: both `mode: learn`)
-  is analysed the same way. plan.txt lists the song's learn captures (`Learn captures:`); a good take (results screen matches exactly, no WARNING) deletes the older ones
+  is analysed the same way. plan.txt lists the song's learn captures (`Learn captures:`); a good take (no WARNING, no phrase from
+  another take, exact note count or no more `missing` than the `ok` plan before it: `replaces_captures`) deletes the older ones
   (`tidy_captures`), a failed take keeps them. Plan-run (`-Log`) and `-CaptureTest` captures are never deleted.
 - **Plan status** (v0.7, in every `overlay*.json` with `phrases` [start, end in s] and `lost` [phrase numbers]):
   `ok` = note count matches the results screen (1–2 missing notes accepted since 2026-12-16, user's choice: `MISSING_OK`,
@@ -22,7 +23,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   has the bar jump. Takes are paired note by note with a running offset (two recordings of Basket Case differ by
   −59…+45 ms around the best shift and drift ~40 ms in 40 s; 100 ms pairing window); below 90 % paired notes a
   take is not used (another chart). A capture analysis that ranks below the folder's plan (incomplete < unchecked
-  < ok, then fewer `missing`) keeps the old plan; a merged plan keeps all its captures.
+  < ok; between two `ok` plans more `missing`: `keeps_plan`) keeps the old plan; a merged plan keeps all its captures.
 - Two plans per song: `overlay.json` = highest score, `overlay_safe.json` = **safe plan** (`safe_spots` in
   optimizer.py): activations only while a long note is held (≥ 0.2 s from its ends and from other notes) or on the
   first note after a gap of ≥ `--safe-pause` s (default 0.5, any gap between notes, not only breaks) – the
@@ -38,7 +39,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   song has no robust plan), `-Best` / `-Safe` = those plans, `-Json FILE` = that file. F8 get
   ready, F10 close (report). A hold activation is cued at its target time ("press SPACE while holding ...");
   activating during a hold is the user's practice, its exact scoring (hold ticks after the press doubled) is assumed.
-- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (49 tests, all pass). The
+- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (51 tests, all pass). The
   overlay has no unit tests: replay a capture as the screen, `.\overlay.ps1 -Replay FILE.fcap -ReplayFast -NoSound`
   (prints song start / recognition / end; `-NoOcr` = notes only, `-SongsDir DIR` = other plans, without
   `-ReplayFast` in real time with the window, `-ReplayKeep -TakesDir DIR` = the take is kept and analysed).
@@ -94,7 +95,7 @@ values above; with them the robust-plan run (1 miss, late first press that swall
   x 751/858/965/1072/1178; thresholds hi 70 / lo 20 raised to 4× lane noise (animated background on 4 Raws);
   signal = half mean, half max of R/G/B change (dark red notes); hold ends below 0.25 × peak.
 - A short pulse on a beat with two other lanes lit is a beat line, unless it is as strong as a typical note (≥ 0.85 of
-  the lane's median peak): three real notes were lost on Bling at 0.97–1.07, the false ones on 4 Raws reach 0.74.
+  the median peak of the lane's pulses off the beat, of all lanes' when it has < 5: beat lines must not set it): three real notes were lost on Bling at 0.97–1.07, the false ones on 4 Raws reach 0.74.
 - Pulses in one lane starting < 80 ms apart are one note (blue notes have a one-frame white rim); whiteness = minimum
   over the parts. Onsets within 30 ms in DIFFERENT lanes form a chord. Notes are timed at rise + head/2.
 - The game can draw the highway black for one frame (Die With A Smile 0:18.87 → a false note): runs of ≤ 2 frames
@@ -223,6 +224,6 @@ presses run the clock (game on another monitor ...); the first screen note takes
 run (false onset 3/8/25 s early, screen notes only after 10 s, keys only): song start within 4 ms in every case. `-NoCapture` or no capture → key
 sync: first D/F/J/K/L press after F8, then the clock offset (±0.5 s) where most of the last 24 presses hit a note in
 the same lane (60 ms). Overlay windows stay off the captured strips (hiding them from the capture with `SetWindowDisplayAffinity` cut the
-capture to 5 fps in game). DXGI raises the GPU scheduling priority like OBS (in-game capture was 17-30 fps without). `-Compact`, `-Log` (press log next to the JSON), `-ReplayLog`, `-DemoAt/-DemoShot` (test
+capture to 5 fps in game). DXGI raises the GPU scheduling priority like OBS (in-game capture was 17-30 fps without). `-Compact`, `-Log` (press log next to the JSON, its last line names the plan file), `-ReplayLog` (uses that plan; a log without it = best), `-DemoAt/-DemoShot` (test
 without the game), audio count-in options. The game must run in Windowed Fullscreen. Lifts played by releasing a key
 are not logged.

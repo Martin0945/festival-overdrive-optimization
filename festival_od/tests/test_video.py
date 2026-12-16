@@ -408,6 +408,16 @@ class VideoExtraction(unittest.TestCase):
         events, _ = detect_events(times, colors, cfg, grid=dict(period=24 / 60, phase=0.0))
         self.assertEqual(len(events), len(notes))
 
+    def test_beat_lines_in_a_lane_with_few_notes(self):
+        green = (0, 200, 0)
+        notes = [(lane, 106 + 60 * i + 20 * lane, green) for i in range(12) for lane in (0, 1)] + [(2, 130, green)]
+        times, colors = self._arrays(notes, [])
+        for k in range(0, 900, 24):
+            colors[k:k + 4] = np.clip(colors[k:k + 4] + 60, 0, 255)       # lines long enough to pass as short notes
+        cfg = VideoConfig(scan_y=SCAN_Y, lanes=LANES)
+        events, _ = detect_events(times, colors, cfg, grid=dict(period=24 / 60, phase=0.0))
+        self.assertEqual(sum(e.lane == 2 for e in events), 1)
+
     def test_phrase_ends_at_first_colour_note_and_lines_are_ignored(self):
         glow = (255, 255, 255)
         notes = [(1, 300 + 30 * i, glow) for i in range(5)] + [(0, 460, (0, 200, 0))]
@@ -632,6 +642,21 @@ class MergeTakes(unittest.TestCase):
     def test_take_of_another_chart_is_not_used(self):
         c = self.chart(self.take("a", broken=(0, 3)), self.take("b", 2.0, seed=4, lanes=5))
         self.assertEqual(([p["notes"] for p in c.phrase_info], c.lost, c.borrowed), ([3, 5], [1], []))
+
+    def test_which_plan_and_captures_are_kept(self):
+        from festival_od.__main__ import keeps_plan, notes_missing, replaces_captures
+        self.assertEqual([notes_missing(100, n) for n in (100, 99, 98, 97, 101)], [0, 1, 2, None, None])
+        for was, was_missing, status, missing, want in (
+                (None, 0, "incomplete", 0, False), ("ok", 0, "ok", 0, False), ("ok", 0, "ok", 1, True),
+                ("ok", 1, "ok", 1, False), ("ok", 2, "ok", 0, False), ("ok", 2, "unchecked", 0, True),
+                ("unchecked", 0, "ok", 2, False), ("unchecked", 0, "incomplete", 0, True),
+                ("incomplete", 0, "incomplete", 1, False),            # a lost phrase, but better than 27 missing notes
+                ("incomplete", 0, "incomplete", None, False)):
+            self.assertEqual(keeps_plan(was, was_missing, status, missing), want, (was, was_missing, status, missing))
+        for args, want in ((("incomplete", 0, "ok", 0, []), True), (("ok", 0, "ok", 0, ["b"]), False),
+                           (("ok", 1, "ok", 1, []), True), (("ok", 0, "ok", 1, []), False),
+                           (("incomplete", 0, "ok", 1, []), False), (("ok", 0, "incomplete", None, []), False)):
+            self.assertEqual(replaces_captures(*args), want, args)
 
     def test_plan_status_of_a_song_folder(self):
         import json

@@ -107,6 +107,8 @@ public class SongPlan
     // "incomplete" = a lost phrase, a wrong note count ... (Problem: the first warning of plan.txt). Its advice is still
     // safe to follow - the real bar holds at least the Overdrive the plan counts on - so it is given; F8 learns again
     public bool Complete { get { return Status != "incomplete"; } }
+    public string Variant { get {         // "" = best (overlay.json), "robust", "safe"
+        string n = Path.GetFileNameWithoutExtension(JsonFile); return n.StartsWith("overlay_") ? n.Substring(8) : ""; } }
     public string Label { get {
         return Title == "" ? Folder : (Artist != "" ? Artist + " - " : "") + Title + (Instrument != "" ? " (" + Instrument + ")" : ""); } }
 
@@ -383,7 +385,7 @@ public class OdOverlay : Form
     SongPlan plan;
     double[] nt = new double[0]; int[] nl = new int[0], noteMask;   // noteMask: bit per lane of every note (chords have several)
     double[] aT = new double[0], aLo, aHi, aPrevT, aNextT = new double[0], aEnd, aSpb; int[] aPrevL, aNextL; bool[] aHold;
-    int[] laneVk; int odVk; string odName; string logDir = "";
+    int[] laneVk; int odVk; string odName; string logDir = "", planFile = "";
     const int ArmVk = 0x77, QuitVk = 0x79;   // F8, F10
 
     // one clock for the window, the key hook and the screen capture: the window used to start its own stopwatch,
@@ -471,7 +473,7 @@ public class OdOverlay : Form
         lock (lk)
         {
             plan = p; nt = p.NoteT; nl = p.NoteL; noteMask = p.NoteMask; aT = p.T; aLo = p.Lo; aHi = p.Hi; aPrevT = p.PrevT; aPrevL = p.PrevL;
-            aNextT = p.NextT; aNextL = p.NextL; aEnd = p.End; aSpb = p.Spb; aHold = p.Hold; logDir = p.Dir;
+            aNextT = p.NextT; aNextL = p.NextL; aEnd = p.End; aSpb = p.Spb; aHold = p.Hold; logDir = p.Dir; planFile = Path.GetFileName(p.JsonFile);
             t0 = double.NaN; corr = 0; raw.Clear(); hist.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0; locked = false; screenSeen = false;
             var list = new List<KeyValuePair<double, int>>();
             for (int k = 0; withCues && k < aNextT.Length; k++)
@@ -752,7 +754,8 @@ public class OdOverlay : Form
     {
         SetPlan(p, true);
         state = Advice; armed = true; byText = fromText; note = "";
-        Say(t, "Recognised " + how + ": " + p.Label + "  [" + p.Folder + "]" + (p.Complete ? "" :
+        Say(t, "Recognised " + how + ": " + p.Label + "  [" + p.Folder + "]" +
+               (p.Variant != Variant ? " - no " + Variant + " plan, using the best one" : "") + (p.Complete ? "" :
                " - its plan is incomplete (" + (p.Problem != "" ? p.Problem : "see plan.txt") + "): advice from it anyway, F8 = learn the song again"));
         var seen = early.ToArray(); var keys = earlyKeys.ToArray();
         early.Clear(); earlyKeys.Clear();
@@ -896,7 +899,8 @@ public class OdOverlay : Form
                 var d = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(json);
                 Func<string, string> get = k => { object v; return d.TryGetValue(k, out v) && v != null ? v.ToString() : ""; };
                 string st = get("status"), msg = get("message");
-                text = get("title") + ": " + (st == "ok" ? "learned, " + get("notes") + " notes, " + get("phrases") + " phrases"
+                text = get("title") + ": " + (get("kept") == "True" ? msg
+                     : st == "ok" ? "learned, " + get("notes") + " notes, " + get("phrases") + " phrases"
                      : st == "unchecked" ? "learned - " + msg
                      : st == "incomplete" ? "learned, INCOMPLETE - " + msg + " (advice anyway, F8 = learn again)"
                      : "analysis failed - " + msg);
@@ -1216,7 +1220,7 @@ public class OdOverlay : Form
             var sb = new StringBuilder("song_time_s,key\n");
             foreach (var kv in log)
                 sb.AppendFormat(CultureInfo.InvariantCulture, "{0:0.0000},{1}\n", kv.Key - t0 - corr, kv.Value);
-            sb.AppendFormat(CultureInfo.InvariantCulture, "# corr_ms={0:0.0} sync_{1}={2}\n", corr * 1000, screenSeen ? "screen" : "presses", raw.Count);
+            sb.AppendFormat(CultureInfo.InvariantCulture, "# corr_ms={0:0.0} sync_{1}={2} plan={3}\n", corr * 1000, screenSeen ? "screen" : "presses", raw.Count, planFile);
             File.WriteAllText(savedPath, sb.ToString());
         }
     }
@@ -1520,6 +1524,11 @@ $chosen = @($Best, $Safe, $Robust) | Where-Object { $_ }
 if (@($chosen).Count -gt 1) { Write-Host "Use only one of -Best, -Safe and -Robust."; exit 1 }
 # robust is the default; a file named with -Json is used as it is
 $variant = if ($Safe) { "safe" } elseif ($Best -or ($Json -and -not $Robust)) { "" } else { "robust" }
+if ($ReplayLog -and -not $chosen -and -not $Json) {      # the plan the log was played with
+    $m = Select-String -Path $ReplayLog -Pattern 'plan=overlay(?:_(\w+))?\.json' | Select-Object -First 1
+    $variant = if ($m) { $m.Matches[0].Groups[1].Value } else { "" }
+    if (-not $m) { Write-Host "The log does not say which plan was played - assuming the best one (-Robust / -Safe = those)." }
+}
 $songsDir = if ($SongsDir) { (Resolve-Path $SongsDir).Path } else { Join-Path $PSScriptRoot "songs" }
 
 # ---------------------------------------------------------------- automatic mode (v0.7): no song named
@@ -1552,6 +1561,8 @@ if (-not $Song -and -not $Json -and -not $ReplayLog -and $DemoAt -lt 0 -and -not
         $bad = @([OdOverlay]::Songs | Where-Object { -not $_.Complete })
         Write-Host ("Automatic mode: {0} songs known{1}. Play - a known song gets advice, a new one is learned." -f [OdOverlay]::Songs.Count,
             $(if ($bad) { " ({0} with an incomplete plan, advice from it anyway: {1})" -f $bad.Count, (($bad | ForEach-Object { $_.Folder }) -join ", ") } else { "" }))
+        $other = @([OdOverlay]::Songs | Where-Object { $_.Variant -ne $variant } | ForEach-Object { $_.Folder })
+        if ($other) { Write-Host ("  No {0} plan, the best one is used: {1}" -f $variant, ($other -join ", ")) }
         Write-Host ("  New song: play it without Overdrive, complete every phrase, then open the results (STATS).")
         Write-Host ("  F8 = learn the song again, F10 = close. Plan: {0}. Screen: {1}, GPU priority {2}, note travel {3:N0} ms." -f
             $(if ($variant) { $variant } else { "best" }), $rec.Method, $rec.GpuPriority, ($travel * 1000))
@@ -1587,7 +1598,7 @@ if (-not $Json -or -not (Test-Path $Json)) {
 if ($variant) {         # the other plan next to the given or found overlay.json
     $other = Join-Path (Split-Path -Parent (Resolve-Path $Json)) "overlay_$variant.json"
     if (Test-Path $other) { $Json = $other }
-    elseif (-not $chosen) { Write-Host "No robust plan for this song yet - using the best one."; $variant = "" }
+    elseif (-not $chosen) { Write-Host "No $variant plan for this song yet - using the best one."; $variant = "" }
     else { Write-Host "No $variant plan for this song yet (overlay_$variant.json) - run python3 -m festival_od VIDEO again."; exit 1 }
 }
 $plan = [SongPlan]::Load((Resolve-Path $Json).Path)
@@ -1604,7 +1615,7 @@ foreach ($p in @(@("robust", "robust", "default"), @("", "best", "-Best"), @("sa
     $f = Join-Path $songDir $(if ($p[0]) { "overlay_$($p[0]).json" } else { "overlay.json" })
     if (-not (Test-Path $f)) { continue }
     $sc = (Get-Content -Raw -Encoding UTF8 $f | ConvertFrom-Json).score_optimal
-    $mark = if ($p[0] -eq $variant) { "   <- this run" } else { "" }
+    $mark = if ((Resolve-Path $f).Path -eq $plan.JsonFile) { "   <- this run" } else { "" }
     Write-Host ("  {0,-7} {1,-8} {2,8}{3}" -f $p[1], $p[2], ([double]$sc).ToString("N0", $inv), $mark)
 }
 

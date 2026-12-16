@@ -187,12 +187,12 @@ def run_song(a):
     why_not = [f"phrase {', '.join(map(str, extracted.lost))} not completed"] * bool(extracted.lost)
     missing = 0
     if stats:
+        missing = notes_missing(stats["total"], n_notes)
         check = f"Results screen: {stats['total']} notes" + (
             f" ({stats['perfect']} Perfect / {stats['good']} Good / {stats['missed']} missed)" if "missed" in stats else "")
-        if stats["total"] == n_notes:
+        if missing == 0:
             summary.append(check + " - matches the chart")
-        elif 0 < stats["total"] - n_notes <= MISSING_OK:
-            missing = stats["total"] - n_notes
+        elif missing:
             summary.append(f"{check} - the chart has {n_notes}: {missing} not detected, few enough for the plan")
         else:
             summary.append(check)
@@ -219,21 +219,22 @@ def run_song(a):
     if bad > len(why_not):
         why_not.append("see the warnings in plan.txt")
     title = label(info) if info else name
-    # older captures go only when this take is good by itself (one that needed another take keeps them all)
-    captures, msg = tidy_captures(a, plan, status == "ok" and not missing and not extracted.borrowed)
-    was = plan_status(out)
-    if fcap and was and (RANK[status], -missing) < (RANK[was], -plan_missing(out)):
+    was, was_missing = plan_status(out), plan_missing(out)
+    captures, msg = tidy_captures(a, plan, replaces_captures(was, was_missing, status, missing, extracted.borrowed))
+    if fcap and keeps_plan(was, was_missing, status, missing):
         # a live capture never spoils a better plan (a missed phrase, a run played with Overdrive, no results screen)
         print("\n" + "\n".join(summary + [""] * bool(warnings) + warnings))
         print(f"\nThe plan in {os.path.relpath(out)}/ is kept: it is '{was}', this take is "
-              + (f"missing {missing} notes." if status == was else f"only '{status}'."))
+              + (f"{missing} notes short." if status == was else f"only '{status}'."))
         with open(plan, encoding="utf-8") as f:
             kept = [x.rstrip("\n") for x in f if not x.startswith(CAPTURES)]
         with open(plan, "w", encoding="utf-8") as f:
             f.write("\n".join(kept + [captures] * bool(captures)) + "\n")
-        print_result(folder=name, title=title, status=was, notes=n_notes, phrases=len(chart.phrases),
-                     message=f"this take is {status} ({'; '.join(why_not) or (f'{missing} notes missing' if missing else 'no results screen')}), "
-                             f"the earlier plan is kept")
+        why = "; ".join(why_not) or (f"notes missing: {missing}" if missing else "no results screen")
+        old = load_plan(out)
+        print_result(folder=name, title=title, status=was, notes=sum(max(1, len(x[1])) for x in old.get("notes", [])),
+                     phrases=len(old.get("phrases", [])), kept=True,
+                     message=f"this take is {status} ({why}), the earlier plan is kept")
         return 0
     if os.path.isfile(plan) and not learn:                # another recording of the same song?
         with open(plan, encoding="utf-8") as f:
@@ -279,14 +280,42 @@ def print_result(**fields):
     print("RESULT " + json.dumps(fields))
 
 
+def notes_missing(total, notes):
+    """Notes the chart lacks against the results screen's total: 0 = exact, up to MISSING_OK = still accepted,
+    None = wrong count (more missing, or extra notes)."""
+    return total - notes if 0 <= total - notes <= MISSING_OK else None
+
+
+def keeps_plan(was, was_missing, status, missing):
+    """Is the song folder's plan better than a new take? `was` = its status (None = no plan). The missing notes decide
+    only between two 'ok' plans: the count behind an incomplete one is not known."""
+    if was is None or status != was:
+        return was is not None and RANK[status] < RANK[was]
+    return status == "ok" and missing > was_missing
+
+
+def replaces_captures(was, was_missing, status, missing, borrowed):
+    """May the older captures of the song go? Only when this take is good by itself (one that needed another take keeps
+    them all) and exact, or at least as complete as the 'ok' plan made from them."""
+    return status == "ok" and not borrowed and (missing == 0 or (was == "ok" and missing <= was_missing))
+
+
+def load_plan(out):
+    """overlay.json of a song folder, {} without a readable one."""
+    try:
+        with open(os.path.join(out, "overlay.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
 def plan_status(out):
     """Status of the plan a song folder holds (see run_song), or None without a plan. A plan from before the status
     was stored is 'ok' unless its plan.txt has a warning."""
-    try:
-        with open(os.path.join(out, "overlay.json"), encoding="utf-8") as f:
-            status = json.load(f).get("status")
-    except (OSError, ValueError):
+    data = load_plan(out)
+    if not data:
         return None
+    status = data.get("status")
     if status in RANK:
         return status
     try:
@@ -297,12 +326,8 @@ def plan_status(out):
 
 
 def plan_missing(out):
-    """Notes the plan in a song folder is known to lack (0 in plans from before this was stored)."""
-    try:
-        with open(os.path.join(out, "overlay.json"), encoding="utf-8") as f:
-            return int(json.load(f).get("missing") or 0)
-    except (OSError, ValueError):
-        return 0
+    """Notes an 'ok' plan in a song folder lacks (0 in plans from before this was stored: they were exact)."""
+    return int(load_plan(out).get("missing") or 0)
 
 
 def listed_captures(plan):
@@ -317,7 +342,7 @@ def listed_captures(plan):
 
 def tidy_captures(a, plan, good):
     """The overlay -Learn captures (.fcap, ~40-50 MB each) behind a song folder, listed in its plan.txt. After a good
-    analysis of a -Learn capture (the results screen matches exactly, no warning, no phrase taken from another take) the
+    analysis of a -Learn capture (see replaces_captures) the
     older ones of this song are deleted; otherwise they are kept (an earlier take may be the better one, or holds a
     phrase this one broke). -> (line for plan.txt or None, message or None)"""
     from .video.source import FCAP_EXT, open_source
