@@ -34,7 +34,7 @@ def read_take(video: str, cfg: VideoConfig, start: float = 0.0, end: Optional[fl
     Raises ValueError when no notes are found."""
     from .capture import read_colors
     log("Reading video ...")
-    times, colors, wide, state = read_colors(video, cfg, start, end)
+    times, colors, wide, state, prof = read_colors(video, cfg, start, end)
     fps = 1.0 / max(1e-9, (times[-1] - times[0]) / (len(times) - 1))
     log(f"{len(times)} frames, {fps:.1f} fps")
     if video.lower().endswith(".fcap"):
@@ -49,7 +49,7 @@ def read_take(video: str, cfg: VideoConfig, start: float = 0.0, end: Optional[fl
     song = song_states(times, state, cfg)
     if cfg.ring_x and song["segments"]:
         log_states(song, log)
-        times, colors, wide = times[song["play"]], colors[song["play"]], wide[song["play"]]
+        times, colors, wide, prof = (x[song["play"]] for x in (times, colors, wide, prof))
     elif cfg.ring_x:
         log("WARNING: the highway (coloured rings at the hit line) was not found; analysing the whole video. "
             "Check ring_y / ring_x in video_config.json, or trim the video to the song.")
@@ -58,7 +58,7 @@ def read_take(video: str, cfg: VideoConfig, start: float = 0.0, end: Optional[fl
         song = None
     beat_lines = detect_beat_lines(times, colors, cfg)
     grid = fit_beat_grid(beat_lines)
-    events, stats = detect_events(times, colors, cfg, wide, grid)
+    events, stats = detect_events(times, colors, cfg, wide, grid, prof)
     for st in stats:
         log("  lane {lane}: {pulses} pulses  noise {noise_sigma}  thresholds {hi}/{lo}  peak {peak}  "
             "typical note {ref}".format(**st))

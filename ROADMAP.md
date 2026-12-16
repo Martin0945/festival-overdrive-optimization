@@ -60,16 +60,38 @@ Every version can be released on its own and verified with one or two runs in th
   no song mistaken for another; Basket Case with phrase 2 broken + the full run → phrase 2 restored
 - Left out: learning from a run with Overdrive (the highway looks different during an activation: notes in the
   outer lanes are missed, glowing notes are paler) and restoring a broken phrase from a single take
-- **Verify in game:** new song, second run, then another known song – no manual steps; a song with a phrase
-  broken on purpose, then played again
+- *(done)* In game: a new song learned, then advice for it and for another known song without manual steps, F8 to
+  learn again. It showed missed lifts (triangles glued to the note, also glowing ones) and false breaks – fixed
+- **Verify in game:** a phrase lost in one take, completed in the next → merged
 
-## v0.8.0-beta – target note marked on the highway
+## v0.8.0-beta – a Windows application
+- **Windows only, no WSL, no terminal:** `FestivalOD.exe` (C# WinForms, built with the compiler that comes with
+  Windows); the song analysis packed next to it (`analyze\festival_od.exe`, Python + OpenCV via PyInstaller).
+  A zip to unpack anywhere and double-click
+- The C# of `overlay.ps1` moves into `app\*.cs`, the PowerShell parts are ported (Windows OCR called from C#);
+  the test switches stay on the exe's command line (`--replay`, `--fast`, `--keep` ...), `overlay.ps1` and
+  `overlay.sh` go away, `overlay.cmd` only starts the exe
+- **Main window** (closing it hides it to the tray; F8/F10 as before): state of the automatic mode, analysis in
+  progress, plan variant (best / safe / robust)
+  - **Songs:** every learned song with instrument, plan status and reason, notes, phrases, the three scores;
+    learn again next time, open the folder, delete (Recycle Bin), add a video or a `.mid`
+  - **Plan detail:** activations (time, note, during a hold / after a pause, window end), phrases with the lost
+    ones marked, warnings, `plan.txt`
+  - **Settings** saved next to the exe instead of command-line switches: keys, plan variant, sounds and count-in,
+    small window, keep logs, overlay position, folders
+  - **Log:** the analysis output and the overlay messages
+- The small overlay window while playing stays as it is
+- **Verify:** the analysis on Windows gives the same charts and scores as in WSL (four recordings with a results
+  screen + two live captures); the replay tests give the same output from the exe as from `overlay.ps1`; the
+  packed folder works outside the repo without WSL; in game: a new song and a known one from a double-click
+
+## v0.9.0-beta – target note marked on the highway
 - Transparent full-screen window: a ring follows the target note from the top of the highway to the hit line
 - A line marking the end of the Overdrive window
 - Highway perspective and speed measured automatically from the first run
 - **Verify:** the ring stays on the note for the whole song, including dense passages
 
-## v0.9.0-beta – re-planning after a mistake
+## v0.10.0-beta – re-planning after a mistake
 - Detect mistakes: multiplier drops to 1x, a phrase loses its glow, a missing key press
 - The optimizer can start from any state (time, bar, multiplier, remaining phrases)
 - The nearest activation is locked, only the rest is re-planned; the overlay shows "plan changed"
@@ -80,7 +102,7 @@ Every version can be released on its own and verified with one or two runs in th
 - Tested on at least 10 songs (different tempos, 3/4, 6/8, tempo changes, breaks, chords)
 - Score prediction within ±1 % (find the cause of today's ±2 %: record a run with Overdrive and compare the score
   after every activation)
-- Overlay settings in a file, documentation for new users
+- Documentation for new users
 
 ## After v1.0 (ideas)
 - Risk-aware plans based on the player's frequent mistakes

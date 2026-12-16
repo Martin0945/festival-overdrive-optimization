@@ -5,19 +5,21 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
-from .signals import VideoConfig, sample_frame_both, frame_state
+from .signals import VideoConfig, sample_frame_both, sample_profile, frame_state
 from .source import open_source
 
 
 def read_colors(path: str, cfg: VideoConfig, start_s: float = 0.0, end_s: Optional[float] = None,
-                progress: bool = True) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """-> (times, narrow lane colours, wide lane colours, per-frame (rings, pause, Overdrive bar fill) state).
+                progress: bool = True) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """-> (times, narrow lane colours, wide lane colours, per-frame (rings, pause, Overdrive bar fill) state, lane
+    profiles).
     `path`: a screen recording or a live capture (.fcap)."""
     src = open_source(path)
     stamps: List[float] = []
     cols: List[np.ndarray] = []
     wides: List[np.ndarray] = []
     states: List[Tuple[int, int, float]] = []
+    profs: List[np.ndarray] = []
     black: List[bool] = []
     for i, (t, frame) in enumerate(src.frames(start_s, end_s), 1):
         stamps.append(t)
@@ -25,17 +27,18 @@ def read_colors(path: str, cfg: VideoConfig, start_s: float = 0.0, end_s: Option
         cols.append(n)
         wides.append(w)
         states.append(frame_state(frame, cfg))
+        profs.append(sample_profile(frame, cfg))
         black.append(float(np.max(n)) < 12)      # the highway drawn black for a frame (all lanes ~1/1/1)
         if progress and src.frame_count and i % 600 == 0:
             print(f"  {i}/{src.frame_count} frames", flush=True)
     src.close()
     if not cols:
         raise IOError("No frames could be read")
-    drop_black_frames(black, cols, wides, states)
+    drop_black_frames(black, cols, wides, states, profs)
     t = np.asarray(stamps)
     if src.kind == "video" and (cfg.timestamps == "index" or not np.all(np.diff(t) > 0)):
         t = (src.first_index + np.arange(len(cols))) / src.fps   # missing or broken timestamps -> constant rate
-    return t, np.asarray(cols), np.asarray(wides), np.asarray(states, dtype=np.float64).reshape(-1, 3)
+    return t, np.asarray(cols), np.asarray(wides), np.asarray(states, dtype=np.float64).reshape(-1, 3), np.asarray(profs)
 
 
 def drop_black_frames(black, *series, max_run: int = 2):

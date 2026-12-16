@@ -315,14 +315,15 @@ def read_results(video: str, start_s: float, max_s: float = 120.0) -> Tuple[Opti
 def results_from_votes(votes: Dict[str, Counter]) -> Optional[Dict[str, int]]:
     """OCR readings of the STATS cells {row: Counter(value)} -> dict(total, perfect, good[, missed]) or None.
     One reading of the total can be wrong in a digit ("591" read as "691" in one of six cells on Congratulations,
-    where Perfect 328 + Good 263 = 591 and Missed 0), so the total is checked against the other cells: it must be at
-    least the longest streak, and a reading equal to Perfect + Good + Missed (Missed 0 when its cell was not read)
-    wins over a more frequent one."""
+    where Perfect 328 + Good 263 = 591 and Missed 0), so the total is checked against the other cells: a reading equal
+    to Perfect + Good + Missed (Missed 0 when its cell was not read) wins over a more frequent one; without such a
+    reading it must be at least the longest streak (a misread streak, "616" for 516, must not drop a total that adds up)."""
     top = {k: v.most_common(1)[0][0] for k, v in votes.items() if v}
     p, g, m = top.get("perfect"), top.get("good"), top.get("missed")
-    totals = Counter({n: c for n, c in votes.get("total", Counter()).items() if n >= top.get("streak", 0)})
+    read = votes.get("total", Counter())
+    totals = Counter({n: c for n, c in read.items() if n >= top.get("streak", 0)})
     whole = p + g + (m or 0) if p is not None and g is not None else None
-    if whole is not None and (whole in totals or (not totals and m is not None)):
+    if whole is not None and (whole in read or (not read and m is not None)):
         total = whole                                   # the cells agree (or the total was not read at all)
     elif totals:
         total = totals.most_common(1)[0][0]

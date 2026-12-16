@@ -36,7 +36,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   with `-NoCapture` or no screen capture: the newest song). `-Safe` / `-Robust` = those plans. F8 get
   ready, F10 close (report). A hold activation is cued at its target time ("press SPACE while holding ...");
   activating during a hold is the user's practice, its exact scoring (hold ticks after the press doubled) is assumed.
-- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (47 tests, all pass). The
+- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (48 tests, all pass). The
   overlay has no unit tests: replay a capture as the screen, `.\overlay.ps1 -Replay FILE.fcap -ReplayFast -NoSound`
   (prints song start / recognition / end; `-NoOcr` = notes only, `-SongsDir DIR` = other plans, without
   `-ReplayFast` in real time with the window, `-ReplayKeep -TakesDir DIR` = the take is kept and analysed).
@@ -95,11 +95,16 @@ values above; with them the robust-plan run (1 miss, late first press that swall
   over the parts. Onsets within 30 ms in DIFFERENT lanes form a chord. Notes are timed at rise + head/2.
 - The game can draw the highway black for one frame (Die With A Smile 0:18.87 → a false note): runs of ≤ 2 frames
   with all lanes near black are replaced by the previous frame (`drop_black_frames` in capture.py).
-- Song states: ≥4 of 5 hit-line rings visible (y 870) = highway; Esc menu detected by the navy top bar + "SONG MENU".
+- Song states: ≥4 of 5 hit-line rings visible (y 870) = highway (hit flashes hid two rings for 0.33 s on Bling: a
+  dropout under 1 s in which ≥ 2 rings stay is no break; it cost ~15 notes); Esc menu detected by the navy top bar + "SONG MENU".
   Only highway frames are analysed; a pause within 1 s of notes is a warning (the image is frozen under the menu).
 - **Lift notes** (triangle right behind a note, same lane, counts as a normal note): grey tail (sat. < 0.18); tinted
   tail over blue (sat. < 0.35, ≤ 0.12 s); or a short, pale, bright part merged from a separate pulse
-  (`_split_gap_lifts`). Not handled: a lift behind a glowing (white) note.
+  (`_split_gap_lifts`); or by **shape** (`_narrow_tail`, any colour, glowing notes too): a note fills the lane, the
+  triangle only its middle (±26 px), so the sides (`sample_profile`, ten 10 px columns per lane) go dark ≥ 40 ms
+  before the centre, with a flat base. Sparks under a hit glowing note are thin streaks of ≤ 33 ms; pulses over
+  0.2 s are holds. Found 10 lifts missed on Bling-Bang-Bang-Born (4 behind glowing notes), nothing false on the
+  other 9 recordings.
 - Lost phrases: the Overdrive bar (y 903/905) must jump +10 % after a phrase's last note, otherwise a warning.
 - Tempo: `--bpm auto` fits one constant grid to the beat lines; `tempo_drift` checks 20 s windows. Only when a
   window deviates, `fit_tempo_map` numbers the beat lines (each counted from its neighbour with the local period,
@@ -109,8 +114,8 @@ values above; with them the robust-plan run (1 miss, late first press that swall
 - HUD (`hud.py`): artist/title/instrument OCR'd from fixed crops (white-text mask; scrolling titles are stitched from
   frames inside the highway runs). Optional results-screen check (STATS panel, value cells read separately at x3
   and x2 – "461" was read only at x2, missed = total − perfect − good) → WARNING when the total differs. The total
-  is checked against the other cells (`results_from_votes`): at least the longest streak, and a reading equal to
-  Perfect + Good + Missed wins (Congratulations: "591" read once as "691" out-voted the right one; Missed "0 (0%)"
+  is checked against the other cells (`results_from_votes`): a reading equal to Perfect + Good + Missed wins, else it
+  must be at least the longest streak (itself misread once, "616" for 516) (Congratulations: "591" read once as "691" out-voted the right one; Missed "0 (0%)"
   is never read). Checked on all six results screens.
 
 ## Recordings (`data/`, all match the game's note count)
@@ -150,7 +155,12 @@ changes measure numbers.
   one clock (`OdOverlay.Clock`) for window, key hook and capture. Re-test (best plan, 101.6 fps, 1 miss): all 8
   activations on time (+19 to +60 ms, one −19 ms), presses vs screen notes median −10 ms over 269 presses.
 
-## Automatic mode (v0.7) – checked by replaying captures, NOT yet in the game
+## Automatic mode (v0.7) – in the game since 2026-12-16
+- In game (2026-12-16, three songs in one run, `-Log`): Congratulations and Alien Boy recognised from the text in
+  4–5 s, Bling-Bang-Bang-Born from its notes in 4 s; Alien Boy 8/8 activations on time, Congratulations 6/8 (the
+  other two were pressed one and two notes early by the player, the cue was right); F8 re-learning, a song given
+  up after 20 s and started again, the analysis in the background. Bling: 851 of 878 notes → 876 after the lift and
+  ring fixes; its phrase 3 was broken in both takes. Merging with a listed take is not seen in game yet.
 - States (`OdOverlay`): Waiting → Listening (highway on, a take is open) → Advice (known song, any status: an
   incomplete plan is still safe to follow, the real bar holds at least the Overdrive it counts on – the user did
   not want to replay a song until it is perfect; the window says "plan incomplete, F8 = learn again") or Learning

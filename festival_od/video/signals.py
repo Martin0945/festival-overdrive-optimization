@@ -53,6 +53,9 @@ class VideoConfig:
     lift_gap_pale: float = 0.5        # ... and the triangle part paler than this (median saturation)
     lift_gap_max_s: float = 0.12      # ... and short (a hold beam is long)
     lift_tint: float = 0.35           # a lift glued to its note may be tinted instead of grey (blue lane): below this
+    lift_side: float = 0.55           # a triangle by its SHAPE: the note's sides are darker than this x its centre ...
+    lift_side_s: float = 0.04         # ... for at least this long (a spark below a glowing note: at most 0.033 s) ...
+    lift_base_s: float = 0.012        # ... with a flat base this long (a spark is a thin streak); needs the lane profile
     # song state (v0.3): the highway is on screen when the coloured rings at the hit line are visible.
     # Empty ring_x = off (the whole video is treated as playing).
     od_bar_rows: List[int] = field(default_factory=lambda: [903, 905])   # rows through the Overdrive bar
@@ -108,6 +111,21 @@ def sample_frame_both(frame_bgr: np.ndarray, cfg: VideoConfig):
         c = (x0 + x1) // 2
         w[i] = strip[:, max(0, c - cfg.color_half_width):c + cfg.color_half_width].reshape(-1, 3).mean(axis=0)
     return n, w
+
+
+def sample_profile(frame_bgr: np.ndarray, cfg: VideoConfig) -> np.ndarray:
+    """Mean RGB of ten 10 px columns across every lane (centre -50..+50 px) -> (lanes, 10, 3): the width of what
+    crosses the scan line. A note fills the lane, the triangle of a lift only its middle."""
+    y0 = max(0, cfg.scan_y - cfg.scan_thickness // 2)
+    row = frame_bgr[y0:y0 + cfg.scan_thickness, :, ::-1].mean(axis=0)
+    out = np.zeros((len(cfg.lanes), 10, 3))
+    for i, (x0, x1) in enumerate(cfg.lanes):
+        for k in range(10):
+            x = (x0 + x1) // 2 - 50 + 10 * k
+            px = row[max(0, x):max(0, x + 10)]
+            if len(px):
+                out[i, k] = px.mean(axis=0)
+    return out
 
 
 def sample_frame(frame_bgr: np.ndarray, cfg: VideoConfig) -> np.ndarray:
@@ -172,9 +190,10 @@ def song_states(times: np.ndarray, state: np.ndarray, cfg: VideoConfig):
     t = np.asarray(times, dtype=np.float64)
     on = state[:, 0] >= cfg.min_rings
     dt = float(np.median(np.diff(t))) if len(t) > 1 else 1 / 60
-    # close short dropouts (a hit flash can hide a ring for a frame or two)
+    # close short dropouts: a hit flash can hide a ring for a frame or two, and on dense notes one or two rings for
+    # 0.33 s (Bling-Bang-Bang-Born). A real break or fade takes all the rings away
     for a, b in _runs(~on):
-        if 0 < a and b < len(on) and t[b - 1] - t[a] < 0.25:
+        if 0 < a and b < len(on) and t[b - 1] - t[a] < (1.0 if state[a:b, 0].min() >= 2 else 0.25):
             on[a:b] = True
     segs = [(a, b) for a, b in _runs(on) if t[b - 1] - t[a] >= cfg.min_play_s]
     play = np.zeros(len(t), bool)
@@ -250,8 +269,9 @@ def detect_pulses(t: np.ndarray, s: np.ndarray, hi: float, lo: float, min_pulse_
 
 
 def detect_events(times: Sequence[float], colors: np.ndarray, cfg: VideoConfig,
-                  wide: Optional[np.ndarray] = None, grid: Optional[dict] = None):
-    """colors: (frames, lanes, 3) narrow strips (timing). wide: same, wide strips (glow). -> (events, stats)"""
+                  wide: Optional[np.ndarray] = None, grid: Optional[dict] = None, profile: Optional[np.ndarray] = None):
+    """colors: (frames, lanes, 3) narrow strips (timing). wide: same, wide strips (glow). profile: (frames, lanes, 10,
+    3) columns across the lane (sample_profile; lifts by their shape). -> (events, stats)"""
     t = np.asarray(times, dtype=np.float64)
     wide = colors if wide is None else wide
     bg = estimate_background(colors)
@@ -306,7 +326,7 @@ def detect_events(times: Sequence[float], colors: np.ndarray, cfg: VideoConfig,
     durs = [q[1] - q[0] for x in raw for q in x[7]]
     heads = [x for x in durs if cfg.head_min_s <= x <= cfg.head_max_s]
     head = float(np.median(heads)) if heads else 2 * cfg.head_min_s   # typical note-head duration (taps only)
-    raw = _split_lifts(raw, t, s, colors, cfg)
+    raw = _split_lifts(raw, t, s, colors, cfg, None if profile is None else _widths(profile, cfg))
     events = []
     last_white = {}
     for item in raw:
@@ -379,7 +399,43 @@ def _split_gap_lifts(raw, s, colors, cfg: VideoConfig):
     return out
 
 
-def _split_lifts(raw, t, s, colors, cfg: VideoConfig):
+def _widths(profile: np.ndarray, cfg: VideoConfig):
+    """(frames, lanes, 10, 3) lane profile -> change of (centre, sides, the weaker shoulder), each (frames, lanes)."""
+    x = np.empty(profile.shape[:3])
+    for k in range(profile.shape[2]):
+        d = np.abs(profile[:, :, k] - estimate_background(profile[:, :, k]))
+        x[:, :, k] = (1 - cfg.signal_mix) * d.mean(axis=2) + cfg.signal_mix * d.max(axis=2)
+    # the left side takes two columns: the bottom edge of a note reaches only -40..-32 px there
+    return x[:, :, 4:6].mean(axis=2), np.maximum(x[:, :, :2].max(axis=2), x[:, :, 9]), np.minimum(x[:, :, 3], x[:, :, 6])
+
+
+def _narrow_tail(t, rise, fall, lane, widths, cfg: VideoConfig):
+    """A triangle glued to its note, found by its shape -> (first, last) frame of it or None. It works for every
+    colour and behind glowing (white) notes too: the note is as wide as the lane, then only the middle is lit."""
+    if fall - rise > cfg.lift_gap_max_s + 0.08:          # longer than a note head + a triangle: a hold (its beam is
+        return None                                      # narrow too, and a glowing one can fade within 0.1 s)
+    centre, side, shoulder = (w[:, lane] for w in widths)
+    a, b = int(np.searchsorted(t, rise - 0.005)), int(np.searchsorted(t, fall + 0.02))
+    body, k = False, a
+    while k < b:
+        if centre[k] < 50:
+            k += 1
+            continue
+        if side[k] >= cfg.lift_side * centre[k]:
+            body, k = True, k + 1
+            continue
+        j = k
+        while j + 1 < b and centre[j + 1] >= 50 and side[j + 1] < cfg.lift_side * centre[j + 1]:
+            j += 1
+        flat = [q for q in range(k, j + 1) if centre[q] >= 80 and shoulder[q] >= 0.7 * centre[q]]
+        if (body and flat and cfg.lift_side_s <= t[j] - t[k] <= cfg.lift_gap_max_s      # longer: a hold beam
+                and t[flat[-1]] - t[flat[0]] >= cfg.lift_base_s):
+            return k, j
+        k = j + 1
+    return None
+
+
+def _split_lifts(raw, t, s, colors, cfg: VideoConfig, widths=None):
     """A lift note (grey triangle, played by releasing the key) right behind a coloured note in the same lane
     crosses the scan line as ONE pulse: coloured body, then GREY (all channels nearly equal). The game counts it
     as a separate note, so a pulse whose raw colour turns from saturated to grey (and stays grey) is split there.
@@ -409,10 +465,14 @@ def _split_lifts(raw, t, s, colors, cfg: VideoConfig):
             if (grey or tinted) and max(s[k, lane] for k in ks[i:]) >= hi:   # as strong as a real note
                 cut = i
                 break
-        if cut is None:
-            out.append(item)
-            continue
-        kc = ks[cut]
+        if cut is not None:
+            kc = ks[cut]
+        else:
+            tail = _narrow_tail(t, rise, fall, lane, widths, cfg) if widths is not None else None
+            if tail is None or tail[0] <= k0:
+                out.append(item)
+                continue
+            kc, k1, fall = tail[0], max(k1, tail[1] + 1), max(fall, float(t[tail[1]]))
         tc = t[kc - 1] if kc > 0 and t[kc] - t[kc - 1] < 0.05 else t[kc]   # edge between the two frames
         tc = 0.5 * (tc + t[kc])
         first = [(r0, min(f, tc), a, min(b, kc)) for r0, f, a, b in parts if a < kc]

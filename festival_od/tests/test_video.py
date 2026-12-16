@@ -127,6 +127,7 @@ class VideoExtraction(unittest.TestCase):
         rings[(t >= 10) & (t < 30)] = 5                          # play
         rings[(t >= 36) & (t < 50)] = 5                          # play after a break
         rings[(t >= 20) & (t < 20.1)] = 3                        # a hit flash hides two rings for a moment
+        rings[(t >= 15) & (t < 15.4)] = 3                        # ... or on dense notes for 0.33 s (three stay)
         rings[(t >= 4) & (t < 4.5)] = 5                          # lobby flash, too short
         rings[(t >= 25) & (t < 26)] = 0
         pause[(t >= 25) & (t < 26)] = 1                          # player pause
@@ -139,6 +140,7 @@ class VideoExtraction(unittest.TestCase):
         self.assertAlmostEqual(st["pauses"][0][0], 25, delta=0.05)
         play = st["play"]
         self.assertTrue(play[np.searchsorted(t, 20.05)])         # flash did not cut the song
+        self.assertTrue(play[np.searchsorted(t, 15.2)])
         self.assertFalse(play[np.searchsorted(t, 25.5)])         # pause frames are not analysed
         self.assertFalse(play[np.searchsorted(t, 33)])           # break
         self.assertFalse(play[np.searchsorted(t, 4.2)])          # lobby
@@ -182,6 +184,9 @@ class VideoExtraction(unittest.TestCase):
         # a total below the longest streak is a misread
         v = dict(total=Counter({139: 2, 339: 1}), streak=Counter({339: 2}))
         self.assertEqual(results_from_votes(v), dict(total=339))
+        # Misery Business: the streak misread ("616") must not drop a total that adds up
+        v = dict(total=Counter({516: 3}), perfect=Counter({286: 3}), good=Counter({230: 3}), streak=Counter({616: 1, 516: 1}))
+        self.assertEqual(results_from_votes(v), dict(total=516, perfect=286, good=230, missed=0))
         # no total read, but every other cell: the sum
         v = dict(perfect=Counter({100: 1}), good=Counter({20: 1}), missed=Counter({3: 1}))
         self.assertEqual(results_from_votes(v)["total"], 123)
@@ -275,6 +280,28 @@ class VideoExtraction(unittest.TestCase):
         self.assertEqual(len(run([white] * 4 + [None] * 2 + [white] * 3)), 1)  # glowing note split by a glint
         self.assertEqual(len(run([blue] * 4 + [pale] * 20)), 1)                # long pale tail = hold beam
         self.assertEqual(len(run([pale] + [blue] * 5)), 1)                     # pale rim, then the body
+
+    def test_lifts_glued_to_a_note_are_found_by_their_shape(self):
+        from festival_od.video.signals import detect_events
+        cfg = VideoConfig(lanes=[(50, 60)], min_peak_fraction=0.0)
+        note, tri, spark = [1] * 10, [0, 0, .2, 1, 1, 1, 1, .3, 0, 0], [0, 0, .1, .4, 1, 1, .4, .1, 0, 0]
+
+        def notes(colour, shapes):             # shapes = the lit share of the ten lane columns, frame by frame
+            t = np.arange(240) / 60.0
+            prof = np.full((len(t), 1, 10, 3), 20.0)
+            for i, x in enumerate(shapes):
+                prof[60 + i, 0] += np.outer(x, np.array(colour) - 20.0)
+            narrow = prof[:, :, 4:6].mean(axis=2)
+            return detect_events(t, narrow, cfg, narrow, None, prof)[0]
+        white, yellow = (230, 230, 225), (230, 170, 20)
+        for colour in (white, yellow):                                  # a glowing lift too
+            ev = notes(colour, [note] * 4 + [tri] * 4)
+            self.assertEqual([e.lift for e in ev], [False, True])
+            self.assertEqual(ev[0].white > 0.6, ev[1].white > 0.6)      # the lift glows like its note
+            self.assertEqual(len(notes(colour, [note] * 4)), 1)
+            self.assertEqual(len(notes(colour, [note] * 4 + [spark] * 4)), 1)    # the spark below a hit note
+            self.assertEqual(len(notes(colour, [note] * 4 + [tri] * 30)), 1)     # a hold beam
+            self.assertEqual(len(notes(colour, [tri] * 4)), 1)                   # a lift by itself is one note
 
     def test_fit_beat_grid_with_missing_and_spurious_lines(self):
         from festival_od.video.signals import fit_beat_grid
@@ -413,7 +440,7 @@ class VideoExtraction(unittest.TestCase):
                 vw.write(render(t))
             vw.release()
             cfg = VideoConfig(scan_y=SCAN_Y, lanes=LANES)
-            times, colors, wide, _ = read_colors(vp, cfg, progress=False)
+            times, colors, wide, _, _ = read_colors(vp, cfg, progress=False)
             events, _ = detect_events(times, colors, cfg, wide)
             self.check(build_chart(events, [(0.0, 120.0)], (4, 4), cfg))
             png = os.path.join(d, "g.png")
@@ -524,7 +551,7 @@ class LiveCapture(unittest.TestCase):
                           fall_fraction=0.25, color_half_width=8, phrase_gap_beats=6.0)
         frames = [(i / FPS, render(i / FPS)) for i in range(int(6.5 * FPS))]
         with tempfile.TemporaryDirectory() as d:
-            t, cols, wide, _ = read_colors(self.write(d, frames), cfg, progress=False)
+            t, cols, wide, _, _ = read_colors(self.write(d, frames), cfg, progress=False)
         self.assertTrue(np.array_equal(cols, np.array([sample_frame(f, cfg) for _, f in frames])))
         ev, _ = detect_events(t, cols, cfg, wide)
         self.assertEqual(len(ev), len(TRUTH))
