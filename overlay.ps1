@@ -15,8 +15,9 @@ With SONG (a folder in songs/): that song's plan only, armed with F8.
 
 Options:   -OdKey Space  -Lanes "D,F,J,K,L"  -X/-Y window position (-1 = default)
            -Compact     small window next to the highway at the hit line: big 3 - 2 - 1 - NOW in the note colour
+           -Robust      the robust plan (default): still works when the Overdrive press is up to 50 ms early or late
+           -Best        the plan with the highest score when every press is exact
            -Safe        the safe plan: activations only during a hold or on the first note after a pause
-           -Robust      the robust plan: still works when the Overdrive press is up to 50 ms early or late
            -NoSound     no audio count-in (otherwise a warning tone, clicks before the activation and a high tone on the note)
            -AudioLeadMs play sounds this much earlier (Windows audio latency, default 60; raise it if the tone is late)
            -Volume      volume 0-1 (default 0.6)
@@ -54,7 +55,8 @@ param(
     [switch]$Compact,
     [switch]$NoSound,
     [switch]$Safe,                 # use the safe plan (overlay_safe.json: activations during holds or after pauses)
-    [switch]$Robust,               # use the robust plan (overlay_robust.json: tolerates a press 50 ms off)
+    [switch]$Robust,               # use the robust plan (overlay_robust.json: tolerates a press 50 ms off) - the default
+    [switch]$Best,                 # use the plan with the highest score (overlay.json)
     [int]$AudioLeadMs = 60,
     [double]$Volume = 0.6,
     [int]$CountEvery = 2,
@@ -1514,8 +1516,10 @@ if ($Learn) {
     exit 0
 }
 
-if ($Safe -and $Robust) { Write-Host "Use either -Safe or -Robust, not both."; exit 1 }
-$variant = if ($Safe) { "safe" } elseif ($Robust) { "robust" } else { "" }
+$chosen = @($Best, $Safe, $Robust) | Where-Object { $_ }
+if (@($chosen).Count -gt 1) { Write-Host "Use only one of -Best, -Safe and -Robust."; exit 1 }
+# robust is the default; a file named with -Json is used as it is
+$variant = if ($Safe) { "safe" } elseif ($Best -or ($Json -and -not $Robust)) { "" } else { "robust" }
 $songsDir = if ($SongsDir) { (Resolve-Path $SongsDir).Path } else { Join-Path $PSScriptRoot "songs" }
 
 # ---------------------------------------------------------------- automatic mode (v0.7): no song named
@@ -1583,6 +1587,7 @@ if (-not $Json -or -not (Test-Path $Json)) {
 if ($variant) {         # the other plan next to the given or found overlay.json
     $other = Join-Path (Split-Path -Parent (Resolve-Path $Json)) "overlay_$variant.json"
     if (Test-Path $other) { $Json = $other }
+    elseif (-not $chosen) { Write-Host "No robust plan for this song yet - using the best one."; $variant = "" }
     else { Write-Host "No $variant plan for this song yet (overlay_$variant.json) - run python3 -m festival_od VIDEO again."; exit 1 }
 }
 $plan = [SongPlan]::Load((Resolve-Path $Json).Path)
@@ -1595,7 +1600,7 @@ Write-Host ("Notes: {0}, activations: {1}, OD key: {2}, lanes: {3}. F8 = get rea
 $songDir = $plan.Dir
 $inv = [Globalization.CultureInfo]::InvariantCulture
 Write-Host "Plans (score with a perfect run):"
-foreach ($p in @(@("", "best", ""), @("safe", "safe", "-Safe"), @("robust", "robust", "-Robust"))) {
+foreach ($p in @(@("robust", "robust", "default"), @("", "best", "-Best"), @("safe", "safe", "-Safe"))) {
     $f = Join-Path $songDir $(if ($p[0]) { "overlay_$($p[0]).json" } else { "overlay.json" })
     if (-not (Test-Path $f)) { continue }
     $sc = (Get-Content -Raw -Encoding UTF8 $f | ConvertFrom-Json).score_optimal

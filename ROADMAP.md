@@ -62,7 +62,7 @@ Every version can be released on its own and verified with one or two runs in th
   outer lanes are missed, glowing notes are paler) and restoring a broken phrase from a single take
 - *(done)* In game: a new song learned, then advice for it and for another known song without manual steps, F8 to
   learn again. It showed missed lifts (triangles glued to the note, also glowing ones) and false breaks – fixed
-- **Verify in game:** a phrase lost in one take, completed in the next → merged
+- *(done)* In game: a phrase lost in one take, completed in the next → merged (Bling-Bang-Bang-Born)
 
 ## v0.8.0-beta – a Windows application
 - **Windows only, no WSL, no terminal:** `FestivalOD.exe` (C# WinForms, built with the compiler that comes with

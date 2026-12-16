@@ -399,6 +399,15 @@ class VideoExtraction(unittest.TestCase):
         events, _ = detect_events(times, colors, cfg)
         self.assertEqual(len(build_chart(events, [(0.0, 120.0)], (4, 4), cfg).phrases), 0)
 
+    def test_strong_note_on_the_beat_is_no_line(self):
+        green = (0, 200, 0)
+        notes = [(lane, 100 + 60 * i + 20 * lane, green) for i in range(6) for lane in range(3)]
+        notes += [(0, 598, green), (1, 600, green), (2, 602, green)]         # on the beat, both neighbours lit
+        times, colors = self._arrays(notes, [])
+        cfg = VideoConfig(scan_y=SCAN_Y, lanes=LANES)
+        events, _ = detect_events(times, colors, cfg, grid=dict(period=24 / 60, phase=0.0))
+        self.assertEqual(len(events), len(notes))
+
     def test_phrase_ends_at_first_colour_note_and_lines_are_ignored(self):
         glow = (255, 255, 255)
         notes = [(1, 300 + 30 * i, glow) for i in range(5)] + [(0, 460, (0, 200, 0))]
@@ -626,7 +635,7 @@ class MergeTakes(unittest.TestCase):
 
     def test_plan_status_of_a_song_folder(self):
         import json
-        from festival_od.__main__ import plan_status
+        from festival_od.__main__ import plan_missing, plan_status
         with tempfile.TemporaryDirectory() as d:
             self.assertIsNone(plan_status(d))
             for status, plan, want in (("unchecked", "", "unchecked"), (None, "Notes: 5\n", "ok"),
@@ -636,6 +645,10 @@ class MergeTakes(unittest.TestCase):
                 with open(os.path.join(d, "plan.txt"), "w") as f:
                     f.write(plan)
                 self.assertEqual(plan_status(d), want)
+                self.assertEqual(plan_missing(d), 0)
+            with open(os.path.join(d, "overlay.json"), "w") as f:
+                json.dump({"status": "ok", "missing": 1}, f)
+            self.assertEqual((plan_status(d), plan_missing(d)), ("ok", 1))
 
 
 if __name__ == "__main__":

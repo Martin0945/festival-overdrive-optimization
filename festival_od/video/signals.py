@@ -297,7 +297,9 @@ def detect_events(times: Sequence[float], colors: np.ndarray, cfg: VideoConfig,
                           hi=round(hi, 1), lo=round(lo, 1), peak=round(float(sig.max()), 1), ref=round(ref, 1)))
         for rise, fall, k0, k1, peak in ps:
             on_grid = False
-            if grid and fall - rise < 0.12:
+            # a pulse as strong as a typical note is a note, also on the beat with its neighbours lit (three were lost on
+            # Bling-Bang-Bang-Born at 0.97-1.07 of the typical peak; false ones on 4 Raws reach 0.74)
+            if grid and fall - rise < 0.12 and not (ref and peak >= 0.85 * ref):
                 ph = ((rise - grid["phase"] + grid["period"] / 2) % grid["period"]) - grid["period"] / 2
                 on_grid = abs(ph) < 0.03
             if on_grid:

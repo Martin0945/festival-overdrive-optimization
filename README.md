@@ -27,12 +27,12 @@ Built as a fun side project using Claude Code.
 - The song is recognised by the title and instrument in the HUD (Windows built-in OCR, scrolling titles too). When
   the text cannot be read, the first 10–20 notes are compared with the known charts. If the notes on the screen
   do not fit the plan of the named song (another difficulty), there is no advice and the song is learned.
-- **A take that went wrong is not lost.** A broken phrase, a note count that differs from the results screen or a
-  pause marks the plan *incomplete*. You still get advice from it (the real Overdrive bar holds at least what the
+- **A take that went wrong is not lost.** A broken phrase, a note count that differs from the results screen (one or
+  two missing notes are accepted) or a pause marks the plan *incomplete*. You still get advice from it (the real Overdrive bar holds at least what the
   plan counts on); press F8 during the song to learn it again instead (the window counts down to the phrases that
   were lost). The takes are merged – every phrase comes from a take in which you completed it. A worse take never
   replaces a better plan.
-- F8 = learn this song again (before a song: the next one), F10 = close. `-Safe` / `-Robust` choose the plan,
+- F8 = learn this song again (before a song: the next one), F10 = close. The advice follows the robust plan; `-Best` / `-Safe` choose another,
   `-Log` keeps the key log and the screen strips of songs played with advice.
 
 ## A new song from a video, or one song by name
@@ -69,12 +69,12 @@ Built as a fun side project using Claude Code.
    or `.\overlay.cmd beanie_tap_vocals` in Windows. Without a name the automatic mode starts (with `-NoCapture`, or
    when the screen cannot be captured, the newest song is used); an unknown name lists the available songs. F8 = get ready (before the song), F10 = close. The overlay syncs to
    the notes it sees on the screen (with `-NoCapture`, or when the screen cannot be read, to your key presses on
-   D F J K L). `-Safe` uses the **safe plan**: Overdrive is activated only while you hold a long
+   D F J K L). By default it follows the **robust plan**: it still works when
+   your Overdrive press is up to 50 ms early or late (`--robust-ms` when analysing). `-Best` uses the plan with the
+   highest score, which may lose a note at the end of a window when a press is off. `-Safe` uses the **safe plan**: Overdrive is activated only while you hold a long
    note or on the first note after a pause between notes, never in the middle of a fast passage (unless the bar is
    full and the next phrase would be wasted before a calm moment comes). It usually scores
-   a little less; plan.txt shows how much. `-Robust` uses the **robust plan**: it still works when your Overdrive
-   press is up to 50 ms early or late (`--robust-ms` when analysing), where the best plan may lose a note at the
-   end of a window. Other options: `-NoSound`, `-CountEvery 3`, `-CountClicks`, `-WarnS`,
+   a little less; plan.txt shows how much. Other options: `-NoSound`, `-CountEvery 3`, `-CountClicks`, `-WarnS`,
    `-AudioLeadMs`, `-Volume`, `-OdKey LShiftKey`, `-X`/`-Y`, `-Log` (also keeps the screen strips in `data/`).
    After F10 the console shows whether every Overdrive activation of the last try was pressed on time.
 

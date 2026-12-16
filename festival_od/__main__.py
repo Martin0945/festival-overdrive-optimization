@@ -172,7 +172,7 @@ def run_song(a):
                    f"({res_safe.optimal_score - res.optimal_score:+,.0f} vs optimal; {kinds.count('hold')} during a "
                    f"hold, {kinds.count('pause')} after a pause of {a.safe_pause:g} s+"
                    + (f", {kinds.count('full')} with a full bar anywhere" if "full" in kinds else "") + ")")
-    summary.append(f"Robust plan (overlay -Robust): {res_rob.optimal_score:,.0f}  "
+    summary.append(f"Robust plan (overlay default): {res_rob.optimal_score:,.0f}  "
                    f"({res_rob.optimal_score - res.optimal_score:+,.0f} vs optimal); with every Overdrive press up to "
                    f"{a.robust_ms:g} ms off, at worst {opt.worst_score(res_rob, rs):,.0f} "
                    f"(the optimal plan: {opt.worst_score(res, rs):,.0f})")
@@ -185,11 +185,15 @@ def run_song(a):
     stats, why = read_results(a.chart, (span[1] if span else max(e.time for e in events)) + 1.0)
     n_notes = sum(max(1, len(n.lanes)) for n in chart.notes)
     why_not = [f"phrase {', '.join(map(str, extracted.lost))} not completed"] * bool(extracted.lost)
+    missing = 0
     if stats:
         check = f"Results screen: {stats['total']} notes" + (
             f" ({stats['perfect']} Perfect / {stats['good']} Good / {stats['missed']} missed)" if "missed" in stats else "")
         if stats["total"] == n_notes:
             summary.append(check + " - matches the chart")
+        elif 0 < stats["total"] - n_notes <= MISSING_OK:
+            missing = stats["total"] - n_notes
+            summary.append(f"{check} - the chart has {n_notes}: {missing} not detected, few enough for the plan")
         else:
             summary.append(check)
             warnings.append(f"WARNING: the results screen shows {stats['total']} notes, the chart has {n_notes} "
@@ -207,7 +211,8 @@ def run_song(a):
     travel = measure_travel(a, cfg, events)
     if travel:
         summary.append(travel)
-    # ok = the note count matches the results screen and nothing is wrong; unchecked = no results screen in the
+    # ok = the note count matches the results screen (up to MISSING_OK notes may be missing: two notes close together
+    # in one lane can make one pulse) and nothing is wrong; unchecked = no results screen in the
     # recording; incomplete = a lost phrase, a wrong note count, a pause next to notes ... (the overlay learns it again)
     bad = sum(w.startswith("WARNING") for w in warnings)
     status = "incomplete" if bad else "ok" if stats else "unchecked"
@@ -215,18 +220,19 @@ def run_song(a):
         why_not.append("see the warnings in plan.txt")
     title = label(info) if info else name
     # older captures go only when this take is good by itself (one that needed another take keeps them all)
-    captures, msg = tidy_captures(a, plan, status == "ok" and not extracted.borrowed)
+    captures, msg = tidy_captures(a, plan, status == "ok" and not missing and not extracted.borrowed)
     was = plan_status(out)
-    if fcap and was and RANK[status] < RANK[was]:
+    if fcap and was and (RANK[status], -missing) < (RANK[was], -plan_missing(out)):
         # a live capture never spoils a better plan (a missed phrase, a run played with Overdrive, no results screen)
         print("\n" + "\n".join(summary + [""] * bool(warnings) + warnings))
-        print(f"\nThe plan in {os.path.relpath(out)}/ is kept: it is '{was}', this take is only '{status}'.")
+        print(f"\nThe plan in {os.path.relpath(out)}/ is kept: it is '{was}', this take is "
+              + (f"missing {missing} notes." if status == was else f"only '{status}'."))
         with open(plan, encoding="utf-8") as f:
             kept = [x.rstrip("\n") for x in f if not x.startswith(CAPTURES)]
         with open(plan, "w", encoding="utf-8") as f:
             f.write("\n".join(kept + [captures] * bool(captures)) + "\n")
         print_result(folder=name, title=title, status=was, notes=n_notes, phrases=len(chart.phrases),
-                     message=f"this take is {status} ({'; '.join(why_not) or 'no results screen'}), "
+                     message=f"this take is {status} ({'; '.join(why_not) or (f'{missing} notes missing' if missing else 'no results screen')}), "
                              f"the earlier plan is kept")
         return 0
     if os.path.isfile(plan) and not learn:                # another recording of the same song?
@@ -241,7 +247,7 @@ def run_song(a):
     head = f"{label(info)}   [{video}]" if info else video
     with open(plan, "w", encoding="utf-8") as f:
         f.write("\n".join([head] + summary + [""] * bool(warnings) + warnings + [captures] * bool(captures)) + "\n")
-    meta = dict(info or {}, status=status, lost=extracted.lost)
+    meta = dict(info or {}, status=status, lost=extracted.lost, missing=missing)
     write_overlay(os.path.join(out, "overlay.json"), chart, rules, res, a.horizon, meta)
     write_overlay(os.path.join(out, "overlay_safe.json"), chart, rules, res_safe, a.horizon, meta, safe)
     write_overlay(os.path.join(out, "overlay_robust.json"), chart, rules, res_rob, a.horizon, meta)
@@ -253,7 +259,7 @@ def run_song(a):
         print(f"Debug: wrote chart.mid, events.csv and phrases.png ({n} phrases)")
     extra = " -Log" if a.debug else ""
     print(f"\nSaved to {os.path.relpath(out)}/ (overlay.json, overlay_safe.json, overlay_robust.json, plan.txt)")
-    print("Start the overlay (add -Safe or -Robust for those plans):")
+    print("Start the overlay (robust plan; add -Best or -Safe for those plans):")
     print(f"  WSL:      sh {os.path.relpath(os.path.join(REPO_DIR, 'overlay.sh'))} {name}{extra}")
     print(f"  Windows:  .\\overlay.cmd {name}{extra}   (no name or a double click = automatic mode)")
     print("  Options can be appended, e.g. -NoSound, -CountEvery 3, -OdKey LShiftKey")
@@ -265,6 +271,7 @@ def run_song(a):
 
 CAPTURES = "Learn captures: "
 RANK = {"incomplete": 0, "unchecked": 1, "ok": 2}
+MISSING_OK = 2          # notes the chart may lack against the results screen and still be 'ok'
 
 
 def print_result(**fields):
@@ -289,6 +296,15 @@ def plan_status(out):
         return "ok"
 
 
+def plan_missing(out):
+    """Notes the plan in a song folder is known to lack (0 in plans from before this was stored)."""
+    try:
+        with open(os.path.join(out, "overlay.json"), encoding="utf-8") as f:
+            return int(json.load(f).get("missing") or 0)
+    except (OSError, ValueError):
+        return 0
+
+
 def listed_captures(plan):
     """Names of the overlay -Learn captures listed in a song's plan.txt."""
     if os.path.isfile(plan):
@@ -301,7 +317,7 @@ def listed_captures(plan):
 
 def tidy_captures(a, plan, good):
     """The overlay -Learn captures (.fcap, ~40-50 MB each) behind a song folder, listed in its plan.txt. After a good
-    analysis of a -Learn capture (the results screen matches, no warning, no phrase taken from another take) the
+    analysis of a -Learn capture (the results screen matches exactly, no warning, no phrase taken from another take) the
     older ones of this song are deleted; otherwise they are kept (an earlier take may be the better one, or holds a
     phrase this one broke). -> (line for plan.txt or None, message or None)"""
     from .video.source import FCAP_EXT, open_source
@@ -319,7 +335,7 @@ def tidy_captures(a, plan, good):
             if gone:
                 msg = f"Deleted the older captures of this song: {', '.join(gone)}"
         else:
-            msg = (f"Older captures of this song kept (this take was not checked, has a warning or needed "
+            msg = (f"Older captures of this song kept (this take was not checked, lacks notes, has a warning or needed "
                    f"another take): {', '.join(keep)}")
     names = keep + [me] * learn
     return (CAPTURES + ", ".join(names) if names else None), msg
