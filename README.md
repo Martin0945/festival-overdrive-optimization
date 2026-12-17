@@ -13,6 +13,11 @@ This project is not affiliated with or endorsed by Epic Games.
 
 Built as a fun side project using Claude Code.
 
+## Download
+**[FestivalOD-0.8.0.zip](https://github.com/Martin0945/festival-overdrive-optimization/releases/download/v0.8.0-beta/FestivalOD-0.8.0.zip)**
+(Windows, ~60 MB; [all releases](https://github.com/Martin0945/festival-overdrive-optimization/releases)). Unzip it and start
+`FestivalOD.exe`, nothing to install. The program is not signed, so Windows may warn about an unknown publisher.
+
 ## Folders
 | Folder | What is in it |
 |---|---|

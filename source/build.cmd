@@ -51,7 +51,7 @@ rem only the program: no settings.json, songs or recordings of this PC
 set "PACK=build\pack\FestivalOD"
 if exist build\pack rmdir /s /q build\pack
 mkdir "%PACK%"
-copy /y "%OUT%\FestivalOD.exe" "%PACK%\" >nul && copy /y app\README.txt "%PACK%\" >nul
+copy /y "%OUT%\FestivalOD.exe" "%PACK%\" >nul && copy /y app\README.txt "%PACK%\" >nul && copy /y ..\LICENSE "%PACK%\LICENSE.txt" >nul
 if errorlevel 1 (echo BUILD FAILED: the files cannot be copied to %PACK%. & exit /b 1)
 xcopy /e /i /q /y "%OUT%\analyze" "%PACK%\analyze" >nul
 if errorlevel 1 (echo BUILD FAILED: analyze\ cannot be copied to %PACK%. & exit /b 1)

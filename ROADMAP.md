@@ -77,7 +77,8 @@ Every version can be released on its own and verified with one or two runs in th
 - *(done)* The analysis on Windows gives the same charts and scores as in WSL (four recordings with a results
   screen + two live captures); the replay tests give the same output from the exe as from `overlay.ps1`; the
   packed folder works outside the repo without WSL
-- **Verify in game:** a new song and a known one from a double-click, a key changed in the settings
+- *(done)* In game: three songs in a row without a manual step, a new one learned (Fat Lip, 492 notes) and played with its
+  plan (4/4 activations on time), the settings
 
 ## v0.9.0-beta – target note marked on the highway
 - Transparent full-screen window: a ring follows the target note from the top of the highway to the hit line
