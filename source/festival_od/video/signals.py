@@ -78,6 +78,8 @@ class VideoConfig:
     travel_s: float = 0.40            # a note needs this long from the scan row to the hit line (screen sync; measured
                                       # on the presses of a live capture, see songs/settings.json)
 
+    highway_view: dict = field(default_factory=dict)  # perspective of the highway, for the overlay's marks
+
     @classmethod
     def load(cls, path: str) -> "VideoConfig":
         with open(path, encoding="utf-8") as f:

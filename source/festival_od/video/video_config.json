@@ -74,6 +74,8 @@
   ],
   "_travel_s": "scan row -> hit line (s), for the overlay's screen sync; ~0.40 from the rings in 4 videos (+-20 ms), a live capture with key presses measures it better (songs/settings.json)",
   "travel_s": 0.4,
+  "_highway_view": "perspective of the 1920x1080 highway (the overlay's marks, app/Highway.cs): a note t seconds after the scan row is at y = horizon + a / (a / (scan_y - horizon) - t) at track speed 1 (fit of two videos, 1-2 ms rms); lane centres on the scan row and on the ring row",
+  "highway_view": {"horizon": -26, "a": 1018.46, "lanes_scan": [748, 857, 965.5, 1073.5, 1181], "lanes_ring": [676, 822, 967, 1112, 1258]},
   "_capture_regions": "live capture strips (overlay --learn; tofcap.py makes the same from a video): scan row + debug margin, hit-line rings, Overdrive bar, pause menu bar + tab, HUD artist/title (5 fps for the first 80 s of the highway: a scrolling title is stitched), HUD instrument, results STATS panel; rows y0, y0+step, ... < y1; fps 0 = every frame; when: always / highway (rings visible) / after_song (highway seen, then gone 3 s)",
   "capture_regions": [
     {"id": 0, "name": "scan", "y0": 639, "y1": 642, "x0": 686, "x1": 1243, "step": 1, "fps": 0, "when": "always"},

@@ -17,7 +17,7 @@ public class Options
     public string OdKey = "Space", Lanes = "D,F,J,K,L";
     public bool Best, Safe, Robust;                  // at most one; none = robust
     public int X = -1, Y = -1;                       // window position, -1 = the default place
-    public bool Compact = true;
+    public bool Compact = true, Marks = true;        // Marks: the Overdrive note marked on the highway
     // sound
     public bool Sound = true; public int AudioLeadMs = 60, CountEvery = 2, CountClicks = 3; public double Volume = 0.6, WarnS = 4;
     // capture and files
@@ -25,7 +25,7 @@ public class Options
     public string SongsDir = "", TakesDir = "";      // "" = songs\ and recordings\ of AppPaths.Root
     // tests
     public string Replay = ""; public bool ReplayFast, ReplayKeep; public double ReplayFrom;
-    public string ReplayLog = "", DemoShot = ""; public double DemoAt = -1;
+    public double RestartAt = -1; public string MarkLog = "", ReplayLog = "", DemoShot = ""; public double DemoAt = -1;
 
     public bool PlanChosen { get { return Best || Safe || Robust; } }
     // "" = the best plan, "robust", "safe": robust is the default; a file named with --json is used as it is
@@ -78,6 +78,7 @@ public class Options
         new Opt("y", "", "PX", (o, v) => o.Y = I(v), "window position from the top (-1 = default)"),
         new Opt("compact", "", null, (o, v) => o.Compact = true, "small window next to the highway at the hit line (default)"),
         new Opt("large", "", null, (o, v) => o.Compact = false, "large window at the top with a mini highway"),
+        new Opt("no-marks", "", null, (o, v) => o.Marks = false, "nothing drawn on the highway (default: a frame around the Overdrive note)"),
         new Opt("no-sound", "", null, (o, v) => o.Sound = false, "no audio count-in"),
         new Opt("audio-lead-ms", "", "MS", (o, v) => o.AudioLeadMs = I(v), "play sounds this much earlier (default 60; raise it if the tone is late)"),
         new Opt("volume", "", "0-1", (o, v) => o.Volume = F(v), "volume (default 0.6)"),
@@ -99,6 +100,8 @@ public class Options
         new Opt("demo-at", "", "S", (o, v) => o.DemoAt = F(v), "test: start in sync at this song time, take the picture --shot after 2.5 s, close"),
         new Opt("demo-shot", "shot", "FILE", (o, v) => o.DemoShot = v, "the picture's file; with --replay: BASE of BASE_<time>s_<state>.png"),
         new Opt("replay-log", "", "FILE", (o, v) => o.ReplayLog = v, "test: print the report for a saved overlay_log_*.csv"),
+        new Opt("mark-log", "", "FILE", (o, v) => o.MarkLog = v, "test: with --replay --fast, the places of the marks as CSV"),
+        new Opt("restart-at", "", "S", (o, v) => o.RestartAt = F(v), "test: with --replay, F9 at this time of the file"),
         new Opt("window", "", null, (o, v) => o.Window = true, "the main window together with other options (no argument at all opens it too)"),
         new Opt("settings", "", "FILE", (o, v) => o.SettingsFile = v, "test: the main window with this settings file"),
         new Opt("help", "", null, (o, v) => o.Help = true, "this list"),
@@ -140,7 +143,7 @@ public class Options
         var sb = new StringBuilder("Overdrive overlay for Fortnite Festival\n\nFestivalOD.exe [SONG] [options]\n\n" +
             "Without any argument: the main window. With options but no SONG: only the overlay in the automatic mode -\na known song gets the Overdrive advice, a new one is learned.\n" +
             "With SONG (a folder in songs\\): that song's plan only.\n" +
-            "Keys: F8 = get ready (with SONG) / learn this or the next song again (automatic mode), F10 = close.\n\nOptions:\n");
+            "Keys: F8 = get ready (with SONG) / learn this or the next song again (automatic mode),\n      F9 = the song is started over (automatic mode), F10 = close.\n\nOptions:\n");
         foreach (var x in All)
             sb.AppendFormat("  {0,-27} {1}\n", "--" + x.Name + (x.Short != "" ? ", --" + x.Short : "") + (x.Arg != null ? " " + x.Arg : ""), x.Help);
         return sb.ToString().TrimEnd('\n');

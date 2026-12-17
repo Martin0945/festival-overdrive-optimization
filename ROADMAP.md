@@ -81,9 +81,9 @@ Every version can be released on its own and verified with one or two runs in th
   plan (4/4 activations on time), the settings
 
 ## v0.9.0-beta – target note marked on the highway
-- Transparent full-screen window: a ring follows the target note from the top of the highway to the hit line
-- A line marking the end of the Overdrive window
-- Highway perspective and speed measured automatically from the first run
+- A frame follows the target note from the top of the highway to the hit line (done; in game 2026-12-17: median 0 ms off the note on two songs, the user is content)
+- No line at the end of the Overdrive: tried in game, the user found it useless
+- Highway speed measured by itself while playing (done); the perspective is fixed for 1920x1080
 - **Verify:** the ring stays on the note for the whole song, including dense passages
 
 ## v0.10.0-beta – re-planning after a mistake

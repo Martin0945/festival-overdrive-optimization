@@ -38,7 +38,7 @@ public class MainForm : Form
     readonly TextBox[] keys = new TextBox[6];          // five lanes, Overdrive
     readonly RadioButton[] advice = Array.ConvertAll(new[] { "Balanced (recommended)", "Highest score, needs exact timing", "Calm moments only" },      // robust, best, safe
         t => new RadioButton { Text = t, AutoSize = true });
-    readonly CheckBox sound = Check("Count-in sounds"), compact = Check("Small, beside the highway"), logs = Check("Save everything the program does");
+    readonly CheckBox sound = Check("Count-in sounds"), compact = Check("Small, beside the highway"), marks = Check("Mark the Overdrive note"), logs = Check("Save everything the program does");
     readonly TrackBar volume = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, SmallChange = 5, LargeChange = 10, AutoSize = false, Size = new Size(Px(250), Px(28)) };
     readonly Button move = Dark.Button("Move it"), center = Dark.Button("Default place"), add = Dark.Button("Choose a video ..."), openLogs = Dark.Button("Open the logs");
     string note = ""; bool noteBad;                     // about the last change, shown in the header while the settings are open
@@ -112,7 +112,7 @@ public class MainForm : Form
             var k = keys[i] = new TextBox { Width = Px(i < 5 ? 44 : 110), ReadOnly = true, TextAlign = HorizontalAlignment.Center, BackColor = Dark.Raised,
                 ForeColor = Dark.Text, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(Px(3), Px(4), Px(3), Px(3)) };
             k.PreviewKeyDown += (s, e) => e.IsInputKey = true;
-            k.KeyDown += (s, e) => { e.SuppressKeyPress = e.Handled = true; if (e.KeyCode != Keys.F8 && e.KeyCode != Keys.F10) k.Text = e.KeyCode.ToString(); };
+            k.KeyDown += (s, e) => { e.SuppressKeyPress = e.Handled = true; if (e.KeyCode != Keys.F8 && e.KeyCode != Keys.F9 && e.KeyCode != Keys.F10) k.Text = e.KeyCode.ToString(); };
             k.Enter += (s, e) => { k.BackColor = Dark.Accent; Note("Press the new key.", false); };
             k.Leave += (s, e) => { k.BackColor = Dark.Raised; Note("", false); };
             k.TextChanged += Changed;
@@ -122,12 +122,12 @@ public class MainForm : Form
         row("Lane keys", new Control[] { keys[0], keys[1], keys[2], keys[3], keys[4] });
         row("Overdrive key", new Control[] { keys[5] });
         row("Sound", new Control[] { sound }); row("Volume", new Control[] { volume });
-        row("Overlay", new Control[] { compact }); row("", new Control[] { move, center });
+        row("Overlay", new Control[] { compact }); row("", new Control[] { move, center }); row("On the highway", new Control[] { marks });
         row("Add a song", new Control[] { add });
         var size = new Label { Text = "For finding a problem, about 50 MB a song with the recordings.", AutoSize = true, ForeColor = Dark.Dim, Font = new Font("Segoe UI", 9) };
         var logRow = row("Log mode", new Control[] { logs, openLogs, size }); logRow.SetFlowBreak(openLogs, true);
         settingsPage.Controls.Add(t);
-        foreach (var a in advice) a.CheckedChanged += Changed; sound.CheckedChanged += Changed; compact.CheckedChanged += Changed; logs.CheckedChanged += Changed; volume.ValueChanged += Changed;
+        foreach (var a in advice) a.CheckedChanged += Changed; sound.CheckedChanged += Changed; compact.CheckedChanged += Changed; marks.CheckedChanged += Changed; logs.CheckedChanged += Changed; volume.ValueChanged += Changed;
         move.Click += (s, e) => MoveOverlay(); add.Click += (s, e) => AddVideo();
         openLogs.Click += (s, e) => { Directory.CreateDirectory(LogsDir); Process.Start("explorer.exe", "\"" + LogsDir + "\""); };
         center.Click += (s, e) =>
@@ -335,7 +335,7 @@ public class MainForm : Form
         filling = true;
         var o = set.Opt; var lanes = o.Lanes.Split(',');
         for (int i = 0; i < 5; i++) keys[i].Text = lanes[i].Trim();
-        keys[5].Text = o.OdKey; sound.Checked = o.Sound; compact.Checked = o.Compact; logs.Checked = o.KeepLog;
+        keys[5].Text = o.OdKey; sound.Checked = o.Sound; compact.Checked = o.Compact; marks.Checked = o.Marks; logs.Checked = o.KeepLog;
         volume.Value = Math.Max(0, Math.Min(100, (int)Math.Round(o.Volume * 100))); advice[o.Safe ? 2 : o.Best ? 1 : 0].Checked = true;
         filling = false;
     }
@@ -346,7 +346,7 @@ public class MainForm : Form
         var names = Array.ConvertAll(keys, k => k.Text);
         if (new HashSet<string>(names).Count < 6) { Note("Every key must be different. Not saved.", true); return; }
         var o = set.Opt; var n = o.Copy();
-        n.Lanes = string.Join(",", names, 0, 5); n.OdKey = names[5]; n.Sound = sound.Checked; n.Compact = compact.Checked; n.KeepLog = logs.Checked; n.Volume = volume.Value / 100.0;
+        n.Lanes = string.Join(",", names, 0, 5); n.OdKey = names[5]; n.Sound = sound.Checked; n.Compact = compact.Checked; n.Marks = marks.Checked; n.KeepLog = logs.Checked; n.Volume = volume.Value / 100.0;
         n.Robust = false; n.Best = advice[1].Checked; n.Safe = advice[2].Checked;
         if (o.Compact != n.Compact) n.X = n.Y = -1;                 // the two windows have different places
         try { n.Check(); } catch (OptionException e) { Note(e.Message, true); return; }

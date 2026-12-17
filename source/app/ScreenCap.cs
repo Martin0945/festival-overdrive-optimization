@@ -328,14 +328,29 @@ public class SongWatch
     public double EndHighwayS = 3.0, EndTextS = 2.0;
     public bool InSong; public double StartT = double.NaN;
     double hwGone = double.NaN, textGone = double.NaN; bool note;
+    // Restart (F9, the player starts the song over): the highway on the screen is usually still the old try, so the next song starts when it
+    // has been away. One that came less than YoungS ago may be the new try already: it starts at once, and once more if it goes away.
+    public double GapS = 0.6, YoungS = 8, AgainS = 20;
+    double offT = 0, upT = double.NaN, againT = double.NaN; bool wait;
+
+    public void Restart(double t)
+    {
+        bool on = double.IsNaN(offT), young = on && t - upT < YoungS;
+        InSong = false; wait = on && !young; againT = young ? t + AgainS : double.NaN;
+    }
 
     public void Note() { note = true; }
 
     public int Feed(double t, bool highway, bool hudText, bool pause)
     {
+        bool back = false;                           // the highway is here again after a real gap (hit flashes hide it for 0.3 s)
+        if (!highway) { if (double.IsNaN(offT)) offT = t; }
+        else { if (!double.IsNaN(offT) && t - offT >= GapS || double.IsNaN(upT)) { back = true; upT = t; } offT = double.NaN; }
+        if (InSong && back && t < againT) InSong = false;
         if (!InSong)
         {
-            if (!highway) return 0;
+            if (!highway || wait && !back) return 0;
+            wait = false; if (!(t < againT) || back) againT = double.NaN;
             InSong = true; StartT = t; note = false; hwGone = double.NaN; textGone = t;
             return Started;
         }
@@ -422,6 +437,36 @@ public static class HudLook
 // One capture thread; the strips go to takes (one .fcap each, with its own writer thread). A recorder made with a
 // path records one take from Start() to Stop(). Without a path (the automatic mode) it runs all the time, watches for
 // songs (Watch) and records one take per song: from the highway's first frame until CloseTake(), the next song or Stop().
+// The game's window = the one the highway is in. Another window over a strip (the player left the game) must not be read, recorded
+// or put through the OCR.
+public class GameWindow
+{
+    [StructLayout(LayoutKind.Sequential)] struct P { public int X, Y; }
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p);       // looks through click-through windows (our overlay, the frame)
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint what);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    static readonly uint Me = (uint)Process.GetCurrentProcess().Id;
+    const double BackS = 0.3;                        // after the return the captured picture may still be the old one
+    IntPtr game; readonly Dictionary<int, double> covered = new Dictionary<int, double>();
+
+    static IntPtr At(int x, int y) { return GetAncestor(WindowFromPoint(new P { X = x, Y = y }), 2); }
+
+    public bool Known { get { return game != IntPtr.Zero; } }
+    public void Find(int x, int y)                   // the highway is on the screen, this is a point of it
+    {
+        uint pid; IntPtr h = At(x, y);
+        if (h != IntPtr.Zero && GetWindowThreadProcessId(h, out pid) != 0 && pid != Me) game = h;
+    }
+
+    public bool Shows(CapRegion r, double t)         // the strip shows the game and nothing else (three points of it)
+    {
+        int y = (r.Y0 + r.Y1) / 2; bool ok = Known;
+        for (int i = 0; i < 3 && ok; i++) ok = At(r.X0 + 2 + i * (r.X1 - r.X0 - 4) / 2, y) == game;
+        if (!ok) covered[r.Id] = t;
+        double last; return ok && !(covered.TryGetValue(r.Id, out last) && t - last < BackS);
+    }
+}
+
 public class Recorder
 {
     public const double NoHighwayS = 3.0;
@@ -434,6 +479,7 @@ public class Recorder
         public string Path, Mode; public Stream File; public GZipStream Gz; public Thread Writer; public long BytesIn;
         public readonly BlockingCollection<byte[]> Queue = new BlockingCollection<byte[]>(4000);
     }
+    readonly GameWindow game;                        // null = a replay: there is no window
     volatile Take take; string lastPath = "";
     readonly List<Thread> writers = new List<Thread>();
     public string Path { get { var t = take; return t != null ? t.Path : lastPath; } }
@@ -445,9 +491,11 @@ public class Recorder
     public long BytesIn; public string LastError = "";
     public volatile int Rings = -1;
     public LiveOnsets Live; public int LiveRegion = -1;      // screen sync: notes found live in this region
+    public CapRegion Lanes; public Action<double, byte[]> OnLanes; public Func<bool> LanesOn; byte[] laneBuf;   // the whole lanes, live only (Highway.cs)
     public bool NoDrop;            // a replay faster than real time: wait for the writer instead of dropping strips
     public bool Seen { get { return seen; } }
     public string Method { get { return src.Method; } }
+    public IScreenSource Source { get { return src; } }
     public string GpuPriority { get { var d = src as DxgiSource; return d != null ? d.GpuPriority : "-"; } }
     public long FileBytes { get { var t = take; try { return t != null ? t.File.Length : 0; } catch { return 0; } } }
     double goneSince = 0;          // the highway is "gone" until the rings are seen
@@ -466,15 +514,13 @@ public class Recorder
     public volatile bool HasHudText, Paused;
     public volatile bool SongOver;                   // set by the overlay: the white in the title strip is not the song's title
     public double TextShareMin = 0.005;
-    double lookT = -1e9, slowT = -1e9; volatile bool closeReq;
+    double lookT = -1e9, slowT = -1e9; volatile bool closeReq, restartReq;
 
     // extra: more header fields, e.g. "\"lane_vk\": [68, 70], \"od_vk\": 32, " (with the trailing comma);
     // path null = the automatic mode (takes are opened by Watch)
     public Recorder(IScreenSource source, CapRegion[] regs, string path, Stopwatch clock, int width, int height, string extra)
     {
-        src = source; regions = regs; sw = clock; firstPath = path;
-        var dx = source as DxgiSource;
-        if (dx != null) dx.SetRegions(regs);
+        src = source; regions = regs; sw = clock; firstPath = path; game = source is FcapReplay ? null : new GameWindow();
         var sb = new StringBuilder("{\"format\": \"fodcap\", \"version\": 1, \"width\": " + width + ", \"height\": " + height
             + ", \"method\": \"" + source.Method + "\", " + (extra ?? "") + "\"regions\": [");
         for (int i = 0; i < regs.Length; i++)
@@ -494,6 +540,8 @@ public class Recorder
     public void Start()
     {
         if (Live != null && RingRegion != null) Live.Gate = () => Rings >= MinRings;
+        var dx = src as DxgiSource;
+        if (dx != null) { var all = new List<CapRegion>(regions); if (Lanes != null) all.Add(Lanes); dx.SetRegions(all); }
         running = true;
         capT = new Thread(CaptureLoop); capT.IsBackground = true; capT.Priority = ThreadPriority.AboveNormal; capT.Start();
     }
@@ -532,6 +580,7 @@ public class Recorder
 
     // the overlay has what it needs of the song (results seen, or it waited long enough): close the take
     public void CloseTake() { closeReq = true; }
+    public void Restart() { restartReq = true; }     // the song is started over: its take is dropped, Watch waits for the new try
 
     public void Key(double t, int vk, bool down)
     {
@@ -553,8 +602,10 @@ public class Recorder
     byte[] ReadStrip(CapRegion r)
     {
         if (r == null) return new byte[0];
-        var d = new byte[r.Bytes]; src.Read(r, d); return d;
+        var d = new byte[r.Bytes]; if (Ours(r)) src.Read(r, d); return d;      // black when another window is there
     }
+
+    bool Ours(CapRegion r) { return game == null || game.Shows(r, LastT); }
 
     // automatic mode: look at the HUD and the pause menu a few times a second, let Watch start and end the takes
     void WatchSongs(double t)
@@ -563,11 +614,12 @@ public class Recorder
         {
             lookT = t;
             var txt = ReadStrip(HudTextRegion);
-            HudText = txt; HasHudText = HudLook.TextShare(txt) >= TextShareMin;
+            HudText = txt; if (Ours(HudTextRegion)) HasHudText = HudLook.TextShare(txt) >= TextShareMin;     // covered: as before (a song goes on without us)
             Paused = HudLook.Pause(ReadStrip(PauseBarRegion), ReadStrip(PauseTabRegion));
             if (t - slowT >= 1.0) { slowT = t; HudInstrument = ReadStrip(HudInstrumentRegion); Results = ReadStrip(ResultsRegion); }
             if (Tick != null) Tick(t);
         }
+        if (restartReq) { restartReq = false; TakeMode = "drop"; EndTake(); Watch.Restart(t); return; }
         if (closeReq) { closeReq = false; EndTake(); }
         int ev = Watch.Feed(t, Rings >= MinRings, HasHudText && !SongOver, Paused);
         if (ev == SongWatch.Started)
@@ -592,6 +644,7 @@ public class Recorder
             var c0 = Stopwatch.GetTimestamp();
             try
             {
+                LastT = t;
                 if (RingRegion != null && RingX != null) UpdateHighway(t);
                 if (Watch != null) WatchSongs(t);
                 bool on = double.IsNaN(goneSince), after = seen && !on && t - goneSince >= NoHighwayS;
@@ -602,6 +655,8 @@ public class Recorder
                     if (!rec && !live) continue;
                     bool keep = rec && !((r.When == 1 && !on) || (r.When == 2 && !after))
                         && !(r.MaxRecords > 0 && r.Count >= r.MaxRecords) && !(r.Fps > 0 && t - r.Last < 1.0 / r.Fps - 1e-6);
+                    // text is recorded only from the game's window, after the song nothing at all is recorded from another one
+                    if (keep && (after || r.Name.StartsWith("hud") || r == ResultsRegion || r == PauseTabRegion) && !Ours(r)) keep = false;
                     if (!keep && !live) continue;
                     var data = new byte[r.Bytes];
                     src.Read(r, data);
@@ -612,6 +667,11 @@ public class Recorder
                     Buffer.BlockCopy(data, 0, b, 9, data.Length);
                     r.Last = t; r.Count++;
                     Add(b);
+                }
+                if (Lanes != null && OnLanes != null && LanesOn())
+                {
+                    if (laneBuf == null) laneBuf = new byte[Lanes.Bytes];
+                    src.Read(Lanes, laneBuf); OnLanes(t, laneBuf);
                 }
             }
             catch (Exception e) { Errors++; LastError = e.Message; }
@@ -653,6 +713,7 @@ public class Recorder
             if (tot > 0 && hit > 0.08 * tot) n++;
         }
         Rings = n;
+        if (game != null && n >= MinRings && (!game.Known || !double.IsNaN(goneSince))) game.Find(RingX[RingX.Length / 2], (r.Y0 + r.Y1) / 2);
         if (n >= MinRings) { goneSince = double.NaN; seen = true; }
         else if (double.IsNaN(goneSince)) goneSince = t;
     }
@@ -782,9 +843,22 @@ public class FcapReplay : IScreenSource
         return true;
     }
 
-    public void Read(CapRegion r, byte[] dst)
+    public Action<CapRegion, byte[]> Over;           // tests: our own windows are on the captured screen too
+    public void Read(CapRegion r, byte[] dst) { Strip(r, dst); if (Over != null) Over(r, dst); }
+
+    void Strip(CapRegion r, byte[] dst)
     {
         List<double> ts;
+        if (r == Highway.Region && times.TryGetValue(r.Id, out ts) && size[r.Id] == r.Rows * 5 * Highway.Px * 3)
+        {   // the file (tofcap.py --lanes) holds only the columns
+            Array.Clear(dst, 0, dst.Length); int q = cur[r.Id], w = r.X1 - r.X0, n = Highway.Px * 3;
+            while (q + 1 < ts.Count && ts[q + 1] <= now + 1e-9) q++;
+            cur[r.Id] = q; if (q < 0) return;
+            for (int i = 0; i < r.Rows; i++)
+                for (int l = 0; l < 5; l++)
+                    Buffer.BlockCopy(raw, offs[r.Id][q] + (i * 5 + l) * n, dst, (i * w + (int)Highway.Column(l, r.Y0 + i * r.Step) - 1 - r.X0) * 3, n);
+            return;
+        }
         if (!times.TryGetValue(r.Id, out ts) || size[r.Id] != dst.Length) { Array.Clear(dst, 0, dst.Length); return; }
         int k = cur[r.Id];
         while (k + 1 < ts.Count && ts[k + 1] <= now + 1e-9) k++;

@@ -22,6 +22,8 @@ public static class Capture
     }
     static int[] Ints(object list) { var r = new List<int>(); foreach (var x in (IEnumerable)list) r.Add(Convert.ToInt32(x)); return r.ToArray(); }
 
+    static double[] Nums(object list) { var r = new List<double>(); foreach (var x in (IEnumerable)list) r.Add(Convert.ToDouble(x, CultureInfo.InvariantCulture)); return r.ToArray(); }
+
     static CapRegion Region(Dictionary<string, object> r)
     {
         object when; r.TryGetValue("when", out when);
@@ -89,6 +91,10 @@ public static class Capture
         foreach (var l in (IEnumerable)Cfg["lanes"]) laneX.Add(Array.ConvertAll(Ints(l), x => x - scan.X0));
         var live = new LiveOnsets(laneX.ToArray(), Num(Cfg, "hi_threshold"), Num(Cfg, "lo_threshold"), Num(Cfg, "fall_fraction"), Num(Cfg, "signal_mix"));
         rec.Live = live; rec.LiveRegion = scan.Id;
+        var v = (Dictionary<string, object>)Cfg["highway_view"];
+        Highway.Horizon = Num(v, "horizon"); Highway.A = Num(v, "a"); Highway.Scan = (int)Num(Cfg, "scan_y"); Highway.RingRow = (int)Num(Cfg, "ring_y");
+        Highway.Far = Nums(v["lanes_scan"]); Highway.Near = Nums(v["lanes_ring"]);
+        if (OdOverlay.Marks) rec.Lanes = Highway.Region;
         OdOverlay.Cap = rec; OdOverlay.Live = live; OdOverlay.TravelS = travel; OdOverlay.NewTravelS = double.NaN;
     }
 

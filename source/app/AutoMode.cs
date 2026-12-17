@@ -27,8 +27,8 @@ public class AutoMode
         m.Rec = m.travel != 0 ? Capture.NewRecorder(o, "", "auto", false, m.replay) : null;
         if (m.Rec == null) return null;
         m.Rec.NoDrop = OdOverlay.SyncOcr;
-        Capture.AddLiveOnsets(m.Rec, m.travel);
         OdOverlay.Set(o);
+        Capture.AddLiveOnsets(m.Rec, m.travel);
         Directory.CreateDirectory(o.TakesPath);
         OdOverlay.SongsDir = Analyses.OutDir = o.SongsPath; OdOverlay.DataDir = o.TakesPath; OdOverlay.Variant = o.Variant;
         OdOverlay.ReloadSongs();
@@ -46,7 +46,7 @@ public class AutoMode
             bad.Count > 0 ? string.Format(" ({0} with an incomplete plan, advice from it anyway: {1})", bad.Count, Folders(bad)) : ""));
         if (other.Count > 0) Log.Line(string.Format("  No {0} plan, the best one is used: {1}", variant, Folders(other)));
         Log.Line("  New song: play it without Overdrive, complete every phrase, then open the results (STATS).");
-        Log.Line(string.Format("  F8 = learn the song again, F10 = close. Plan: {0}. Screen: {1}, GPU priority {2}, note travel {3:N0} ms.",
+        Log.Line(string.Format("  F8 = learn the song again, F9 = start the song over, F10 = close. Plan: {0}. Screen: {1}, GPU priority {2}, note travel {3:N0} ms.",
             variant != "" ? variant : "best", Rec.Method, Rec.GpuPriority, travel * 1000));
         if (!Opt.KeepLog) Log.Line("  (--log also keeps the key log and the screen strips of songs played with advice)");
     }

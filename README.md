@@ -37,7 +37,8 @@ in the next section. Closing the main window leaves it in the tray (right click 
 - A click on a song compares its scores: the three plans and a run without Overdrive.
 - `...` on a song: learn it again next time, delete it (Recycle Bin). *Learn again* in the list = a part of the song was
   missed, one more run completes it.
-- The gear: which advice to follow, keys, sound, the overlay window, adding a song from a video. Changes are saved by
+- The gear: which advice to follow, keys, sound, the overlay window, the frame around the Overdrive note on the
+  highway, adding a song from a video. Changes are saved by
   themselves in `settings.json` next to the exe; that file also holds the rarely needed ones (count-in, folders, logs).
 - **Something does not work?** Switch on *Log mode* in the settings and play the song again. It saves what the program does
   (`logs\`), the keys pressed (`songs\NAME\overlay_log_*.csv`) and the screen strips of the song (`recordings\`, about 50 MB).
@@ -61,7 +62,8 @@ Start `FestivalOD.exe`; a small window stays up while you play (options such as 
   plan counts on); press F8 during the song to learn it again instead (the window counts down to the phrases that
   were lost). The takes are merged – every phrase comes from a take in which you completed it. A worse take never
   replaces a better plan.
-- F8 = learn this song again (before a song: the next one), F10 = close. The advice follows the robust plan; `--best` / `--safe` choose another,
+- F8 = learn this song again (before a song: the next one), F9 = you start the song over: press it before or right after the restart and the
+  overlay waits for the song again, F10 = close. The advice follows the robust plan; `--best` / `--safe` choose another,
   `--log` keeps the key log and the screen strips of songs played with advice.
 
 ## A new song from a video, or one song by name

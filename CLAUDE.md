@@ -221,6 +221,8 @@ changes measure numbers.
   the countdown to them) → After
   (the take stays open for the results screen: closed after 3 OCR readings with "total notes" 2 s apart, at the next song,
   after 240 s, on F8 or F10) → Waiting. F8 in Waiting = the next song is learned again.
+  **F9 = start over** (user, 2026-12-17): the take is dropped, back to Waiting; `SongWatch.Restart`: the next song starts when the highway comes back
+  after >= 0.6 s, or at once when it appeared < 8 s ago (F9 pressed after the restart). Test: `--restart-at S`.
 - `SongWatch`: start = ≥ 4 rings; end = highway gone ≥ 3 s AND no white text in the HUD title strip for ≥ 2 s
   (the title stays on during breaks) AND no pause menu (a pause freezes both timers). A song without a note is
   dropped; under 20 notes is no song. In game 2026-12-17 a bright stage after Alien Boy passed for the title's white text:
@@ -236,6 +238,8 @@ changes measure numbers.
   and the next one ≥ 25 points lower; at 20 notes several charts ≥ 80 % are one song in several folders (a
   titled folder, then the newest); undecided at 20 notes = unknown → Learning (the text may still name it).
   A song named by the text whose first 20+ screen notes never lock → "notes do not match the plan", learned.
+- Only a learned song waits in After for its results; a known one ends at once, its take too (user, 2026-12-17; before, with `--log` it
+  recorded up to 240 s more, so plan-run takes from now on hold no results screen).
 - Takes: one `.fcap` per song, opened at the song start. Learning → `mode: learn`, analysed in the background
   (`Analyses`, one at a time), the RESULT line is shown and the plans are reloaded. Advice → kept (`mode: play`)
   only with `--log`, else deleted. F10 during a song drops its take (a part of a song is no chart).
@@ -252,6 +256,9 @@ changes measure numbers.
   take (76 notes, phrase 2 lost, left from the pause menu) → "its plan is incomplete, learning it again", window
   counts down to phrase 2 → new take merged with the old one (99 % of the notes paired) → 226 notes, 7 phrases,
   66,593 (video: 66,592), status unchecked only because that video shows STATS for under 2 s at its very end.
+- **Only the game's window is read** (`GameWindow`, user's choice 2026-12-17: after a song the log and the take held pieces of the
+  desktop): the window under the highway when the rings appear is the game; a text strip with another window over one of 3 points is black
+  for the OCR and not recorded, after the song nothing is recorded then (0.3 s after the return it goes on). Replays have no window check.
 - The results strip is recorded every 2 s: STATS must stay open for a few seconds (the window says "reading the
   results ..." and goes back to Waiting when it has them).
 - Captures made before v0.7 hold the HUD text only while the highway is on: replayed, their song "ends" at the
@@ -262,7 +269,33 @@ changes measure numbers.
 - Not handled: learning from a run with Overdrive. Measured on the Alien Boy plan run against the video: 13 of
   the 14 missing notes are inside Overdrive windows, all in the outer lanes; glowing notes are paler there
   (whiteness 0.78 → 0.42, 4 read as not glowing); the bar check is void because the bar drains. Also not
-  handled: two difficulties of one song and instrument (one folder), a song restarted from the pause menu.
+  handled: two difficulties of one song and instrument (one folder), a song restarted from the pause menu without F9.
+
+## Frame on the highway (v0.9; measured 2026-12-17 on the 1080p videos, track speed 1)
+- Perspective: a note crossing the scan row (y 640) at time 0 is at `y = -26 + 1018.46 / (1.5292 - t)`; fit of rows 450-780 on
+  Alien Boy and Misery Business, 1-2 ms rms, the same camera on 4 Raws, Die With A Smile and Sunflower (Lead). Visible from
+  y ~450 (t -0.61 s) to the rings (y 870, t +0.39 s); rows under 800 are spoiled by hit effects. Lane centres: y 640
+  748/857/965.5/1073.5/1181, y 870 676/822/967/1112/1258, straight lines between. At another speed t is divided by the speed (an
+  assumption, only the scan row was recorded at speed 2).
+- Presses come at t 0.309, when the note is drawn at y ~808: the ring must use the screen time of the notes, not `travel_s`.
+- **The highway stutters** (all notes together up to ~40 ms late, then they catch up), in the videos of the game; not checked in a
+  live capture. So `NoteTracker` (`app/Highway.cs`) reads one thin column per lane every frame and looks for the real notes: the
+  lateness of all visible notes (+-92 ms), then the target note's own (+-48 ms). It also learns the highway speed (first guess
+  0.309 / `travel_s`; started at 0.84 or 1.24 of the right one it ended at 0.99-1.00 on Alien Boy).
+- User's choice: only a rounded gold frame with the Overdrive key's name above it, no lane tint, **no line at the end of the Overdrive** (tried in
+  game, useless). The frame goes when Overdrive is pressed; a hold activation has none.
+- First run in game (2026-12-17, Alien Boy): the frame shook and was a little behind the note. Causes and fixes: (1) the capture gave
+  67 pictures/s but only 59 new ones of the game - our own window makes extra ones, the old highway then looked late -> `Look` skips a
+  picture with unchanged columns; (2) the raw lateness jumps (4 ms steps, single frames 16 ms) -> `Smooth`: median of 3, then 0.15
+  per picture (15 x less shaking, the same distance from the note); (3) a guessed drawing delay -> `MarkPainter.Behind` finds our frame in the
+  captured picture next to the note and `Lead` follows it. With a test screen 33 ms late it found 33-35 ms; on the real screen
+  without the game 18 ms, rest +-4 ms. The report of a song says "The frame vs the note on the screen: ...".
+- `MarkPainter`: own thread, one layered window, `DwmFlush`. The capture sees our windows, so the frame has gaps at the scan-row
+  strips and the columns and fades out above the rings.
+- Off: the setting "On the highway", `--no-marks`. Test: `tofcap --lanes` captures, `--replay FILE --fast --mark-log CSV` (the frame is painted
+  into the replayed screen two pictures late). Alien Boy and 4 Raws (14 activations): frame vs note median 2.5-3 px, 99 % under 13 px.
+- In game (2026-12-17, Alien Boy and Fat Lip): median 0 ms off the note, 10-90 % within -12..+17 ms, drawn 21-24 ms ahead; the user is content.
+- NOT checked: the game's fps with it, speed 2 from a real picture.
 
 ## Overlay
 Sync from the screen (default when DXGI works and the screen is 1920×1080): the first live note sets the clock

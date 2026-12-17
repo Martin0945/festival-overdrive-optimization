@@ -1,21 +1,37 @@
 """Screen recording -> .fcap with the strips the overlay would capture live (checks the live pipeline without the
 game: the chart from the .fcap must match the chart from the video).
 
-    python3 -m festival_od.video.tofcap ../recordings/SONG.mp4 [OUT.fcap] [--config video_config.json]
+    python3 -m festival_od.video.tofcap ../recordings/SONG.mp4 [OUT.fcap] [--config video_config.json] [--lanes]
 """
 from __future__ import annotations
 
 import argparse
 import os
 
+import numpy as np
+
 from ..runtime import resource_dir, setup_output
 from .signals import VideoConfig, frame_state
 from .source import FcapWriter, VideoSource, crop_region
 
+LANES = {"id": 9, "name": "lanes", "y0": 0, "y1": 1, "x0": 0, "x1": 86 * 5 * 3, "step": 1}     # --lanes: what app/Highway.cs reads
+
+
+def lane_columns(frame, cfg: VideoConfig):
+    """The thin columns of the five lanes the overlay follows the notes in (Highway.Column): rows 450, 454, ... x 5 lanes x 3 px."""
+    v = cfg.highway_view
+    out = np.empty((1, LANES["x1"], 3), np.uint8)
+    for i, y in enumerate(range(450, 794, 4)):
+        for k, (far, near) in enumerate(zip(v["lanes_scan"], v["lanes_ring"])):
+            x = int(far + (near - far) * (y - cfg.scan_y) / (cfg.ring_y - cfg.scan_y) - 0.052 * (y - v["horizon"])) - 1
+            out[0, (i * 5 + k) * 3:(i * 5 + k) * 3 + 3] = frame[y, x:x + 3]
+    return out
+
+
 AFTER_SONG_S = 3.0     # "after_song" regions: the highway was seen and has been gone this long (as app/ScreenCap.cs)
 
 
-def convert(video: str, out: str, cfg: VideoConfig, progress: bool = True) -> int:
+def convert(video: str, out: str, cfg: VideoConfig, progress: bool = True, lanes: bool = False) -> int:
     regions = cfg.capture_regions
     if not regions:
         raise ValueError("video_config.json has no capture_regions")
@@ -23,7 +39,7 @@ def convert(video: str, out: str, cfg: VideoConfig, progress: bool = True) -> in
     last = {r["id"]: -1e9 for r in regions}
     count = {r["id"]: 0 for r in regions}
     gone_since, seen, n = None, False, 0
-    with FcapWriter(out, [{k: r[k] for k in ("id", "name", "y0", "y1", "x0", "x1", "step")} for r in regions]) as w:
+    with FcapWriter(out, [{k: r[k] for k in ("id", "name", "y0", "y1", "x0", "x1", "step")} for r in regions + [LANES] * lanes]) as w:
         prev = -1e9
         for t, frame in src.frames():
             if t <= prev:                       # OpenCV gives the last frame time 0: keep the clock increasing
@@ -46,6 +62,8 @@ def convert(video: str, out: str, cfg: VideoConfig, progress: bool = True) -> in
                 w.write(r["id"], t, crop_region(frame, r))
                 last[r["id"]] = t
                 count[r["id"]] += 1
+            if lanes:
+                w.write(LANES["id"], t, lane_columns(frame, cfg))
             n += 1
             if progress and n % 1800 == 0:
                 print(f"  {n}/{src.frame_count} frames", flush=True)
@@ -58,9 +76,10 @@ def main(argv=None):
     ap.add_argument("video")
     ap.add_argument("out", nargs="?")
     ap.add_argument("--config", default=os.path.join(resource_dir(), "video", "video_config.json"))
+    ap.add_argument("--lanes", action="store_true", help="also what the marks on the highway read (a test of the overlay)")
     a = ap.parse_args(argv)
     out = a.out or os.path.splitext(a.video)[0] + ".fcap"
-    n = convert(a.video, out, VideoConfig.load(a.config))
+    n = convert(a.video, out, VideoConfig.load(a.config), lanes=a.lanes)
     print(f"{n} frames -> {out} ({os.path.getsize(out) / 1e6:.1f} MB)")
 
 

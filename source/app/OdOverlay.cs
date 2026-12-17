@@ -28,7 +28,7 @@ public class OdOverlay : Form
     double[] nt = new double[0]; int[] nl = new int[0], noteMask;   // noteMask: bit per lane of every note (chords have several)
     double[] aT = new double[0], aLo, aHi, aPrevT, aNextT = new double[0], aEnd, aSpb; int[] aPrevL, aNextL; bool[] aHold;
     int[] laneVk; int odVk; string odName; string logDir = "", planFile = "";
-    const int ArmVk = 0x77, QuitVk = 0x79;   // F8, F10
+    const int ArmVk = 0x77, AgainVk = 0x78, QuitVk = 0x79;   // F8, F9, F10
 
     // one clock for the window, the key hook and the screen capture: the window used to start its own stopwatch,
     // and screen notes (on the script's clock) put the overlay ~0.7 s late (the time between the two starts)
@@ -53,7 +53,7 @@ public class OdOverlay : Form
     // the options of the window, the sounds and the test pictures (before Start / Create)
     public static void Set(Options o)
     {
-        DemoAt = o.DemoAt; DemoShot = o.DemoShot; SaveLog = o.KeepLog; Compact = o.Compact; Sound = o.Sound;
+        DemoAt = o.DemoAt; DemoShot = o.DemoShot; SaveLog = o.KeepLog; Compact = o.Compact; Sound = o.Sound; Marks = o.Marks; MarkLog = o.MarkLog; RestartAt = o.RestartAt;
         LeadS = o.AudioLeadMs / 1000.0; Volume = o.Volume; CountEvery = o.CountEvery; CountClicks = o.CountClicks; WarnS = o.WarnS;
     }
 
@@ -83,6 +83,7 @@ public class OdOverlay : Form
         if (plan != null) f.SetPlan(plan, true);
         var th = new Thread(f.Poll); th.IsBackground = true; th.Priority = ThreadPriority.Highest; th.Start();
         if (ScreenSync) Live.OnNote = f.OnScreenNote;
+        f.WireMarks();
         if (plan == null) { f.WireAuto(); Cap.Start(); }
         if (DemoAt >= 0)
         {
@@ -199,7 +200,7 @@ public class OdOverlay : Form
     // ---------------------------------------------------------------- input
     void Poll()
     {
-        var vks = new List<int>(laneVk); vks.Add(odVk); vks.Add(ArmVk); vks.Add(QuitVk);
+        var vks = new List<int>(laneVk); vks.Add(odVk); vks.Add(ArmVk); if (!vks.Contains(AgainVk)) vks.Add(AgainVk); vks.Add(QuitVk);
         var prev = new bool[vks.Count];
         while (running)
         {
@@ -227,6 +228,7 @@ public class OdOverlay : Form
                 armed = true; t0 = double.NaN; corr = 0; raw.Clear(); hist.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0; locked = false; screenSeen = false;
                 return;
             }
+            if (vk == AgainVk && vk != odVk && Array.IndexOf(laneVk, vk) < 0) { if (state != Fixed) StartOver(ts); return; }
             if (!armed)
             {   // automatic mode, song not recognised yet: the presses are replayed once it is
                 if (state == Listening && earlyKeys.Count < 400) earlyKeys.Add(new KeyValuePair<double, int>(ts, vk));
@@ -404,7 +406,7 @@ public class OdOverlay : Form
     volatile int state = Fixed;
     readonly List<KeyValuePair<double, int>> early = new List<KeyValuePair<double, int>>();      // screen notes before the song is known
     readonly List<KeyValuePair<double, int>> earlyKeys = new List<KeyValuePair<double, int>>();  // key presses before that
-    SongMatch match; bool byText, forceLearn, fixedLearn, afterLearn;
+    SongMatch match; bool byText, forceLearn, fixedLearn;
     double songT, endT, ocrT, screenT; int takeNotes, statsHits; string note = "", lastResult = "", hudRead = "";
     readonly HashSet<string> hudTexts = new HashSet<string>(); double roadT; int otherText;      // EndCheck: the artist and title read, the highway last seen
 
@@ -532,6 +534,7 @@ public class OdOverlay : Form
     void OnTick(double t)         // capture thread, ~5 times a second
     {
         OcrJob job = null; bool close = false;
+        if (RestartAt >= 0 && t - TimeShift >= RestartAt) { RestartAt = -1; OnPress(AgainVk, t); }
         lock (lk)
         {
             job = EndCheck(t);
@@ -587,6 +590,7 @@ public class OdOverlay : Form
         string rep = "";
         lock (lk)
         {
+            if (state == Waiting) { Cap.TakeMode = "drop"; Cap.CloseTake(); return; }      // F9 came at the same moment
             bool play = state == Advice;
             if (play && !double.IsNaN(t0))
             {
@@ -601,12 +605,11 @@ public class OdOverlay : Form
             if (dropped || takeNotes < 20) { Cap.TakeMode = "drop"; Cap.CloseTake(); state = Waiting; }
             else if (!play)
             {
-                Cap.TakeMode = DryRun ? "drop" : "learn"; afterLearn = true; state = After;
+                Cap.TakeMode = DryRun ? "drop" : "learn"; state = After;
                 lastResult = "";
                 if (!DryRun && againFolder != "") lock (LearnAgain) LearnAgain.Remove(againFolder);
             }
-            else if (SaveLog && !DryRun) { Cap.TakeMode = "play"; afterLearn = false; state = After; }
-            else { Cap.TakeMode = "drop"; Cap.CloseTake(); state = Waiting; }
+            else { Cap.TakeMode = SaveLog && !DryRun ? "play" : "drop"; Cap.CloseTake(); state = Waiting; }      // a known song needs no results: nothing is recorded any more
             plan = null;
         }
         if (rep != "" && !rep.StartsWith("No song")) Log.Line(rep);
@@ -658,6 +661,15 @@ public class OdOverlay : Form
         else { armed = false; plan = null; }
     }
 
+    void StartOver(double ts)    // F9 (inside lk): this try is given up, back to Waiting
+    {
+        if (state == Waiting) { forceLearn = false; return; }
+        if (state == After) { Cap.CloseTake(); Say(ts, "F9: not waiting for the results screen"); return; }
+        Say(ts, "F9: this try is given up, waiting for the song to start again");
+        state = Waiting; armed = false; plan = null; byText = false; note = ""; lastResult = ""; againFolder = "";
+        Cap.Restart();
+    }
+
     void AutoClosing()           // F10
     {
         lock (lk)
@@ -676,11 +688,86 @@ public class OdOverlay : Form
     {
         var f = new OdOverlay(); f.laneVk = lanes; f.odVk = od; f.odName = "OD";
         if (ScreenSync) Live.OnNote = f.OnScreenNote;
-        f.WireAuto(); Cap.Start();
+        f.WireMarks(); f.WireAuto(); Cap.Start();
         while (!src.Ended) Thread.Sleep(20);
         Thread.Sleep(300);
         f.AutoClosing();
         Cap.Stop();
+        if (MarkLog != "") File.WriteAllText(MarkLog, f.markLog.ToString());
+        if (Marks) Log.Line(string.Format(CultureInfo.InvariantCulture, "The frame is drawn {0:0} ms ahead.", MarkPainter.Lead * 1000));
+    }
+
+    // ---------------------------------------------------------------- the marks on the highway (Highway.cs)
+    public static bool Marks = true; public static string MarkLog = ""; public static double RestartAt = -1;      // tests
+    readonly NoteTracker track = new NoteTracker(); SongPlan tracked; readonly StringBuilder markLog = new StringBuilder("t,tau,lane,late,target_late,sees,speed\n");
+    readonly List<double> behind = new List<double>();       // the frame against the note in the captured pictures, for the log
+    static int leadSeen;                     // pictures the lead was measured in since the program started
+    const double TravelAt1 = 0.309;          // the measured note travel at track speed 1 (only the first guess of the speed)
+
+    // a plan runs and the screen keeps its clock
+    bool Marking { get { return armed && plan != null && (state == Fixed || state == Advice) && ScreenSync && screenSeen && locked && !double.IsNaN(t0); } }
+
+    void WireMarks()
+    {
+        if (!Marks || !ScreenSync || Cap == null || Cap.Lanes == null) return;
+        Cap.LanesOn = () => state == Fixed || state == Listening || state == Advice;
+        var src = Cap.Source as FcapReplay; MarkPainter test = null; var delay = new Queue<Marks>();       // a test screen shows our picture two frames late
+        if (src != null && SyncOcr) { test = new MarkPainter(odName); src.Over = test.Over; }
+        else MarkPainter.Run(odName, () => sw.Elapsed.TotalSeconds, LookAt, () => running);
+        Cap.OnLanes = (t, d) =>
+        {
+            lock (lk)
+            {
+                if (!track.Look(d)) return;
+                if (!Marking) tracked = null;
+                else
+                {
+                    if (tracked != plan) { tracked = plan; behind.Clear(); track.Reset(TravelAt1 / TravelS); }
+                    int k = Target(t), aim = k < 0 || (aHold != null && k < aHold.Length && aHold[k]) ? -1 : Array.BinarySearch(nt, aNextT[k]);
+                    track.Follow(t, nt, t0 + corr - TravelS, noteMask, Math.Max(-1, aim));
+                    if (track.Sees)
+                    {   // our frame and the note in one picture: the difference goes into the lead, slowly
+                        double b = MarkPainter.Behind(d, aNextL[k], (t - aNextT[k] - (t0 + corr - TravelS) - track.TargetLate) * track.Speed) / track.Speed;
+                        if (!double.IsNaN(b)) { MarkPainter.Lead = Math.Max(0, Math.Min(0.08, MarkPainter.Lead + (leadSeen++ < 30 ? 0.15 : 0.05) * b)); behind.Add(b); }
+                    }
+                }
+            }
+            if (test == null) return;
+            delay.Enqueue(LookAt(t + MarkPainter.Lead)); if (delay.Count < 2) return;
+            var m = delay.Dequeue(); test.Draw(m);
+            if (MarkLog != "" && !double.IsNaN(m.Tau))
+                markLog.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0:0.0000},{1:0.0000},{2},{3:0.0000},{4:0.0000},{5},{6:0.000}",
+                    t + 1 / 60.0 - TimeShift, m.Tau, m.Lane, track.Late, track.TargetLate, track.Sees ? 1 : 0, track.Speed));
+        };
+    }
+
+    double Pressed(int k)       // the Overdrive press of activation k (song time), NaN = none yet
+    {
+        double b = double.NaN;
+        foreach (var o in odPress) if (Math.Abs(o - aNextT[k]) < 1.5 && (double.IsNaN(b) || Math.Abs(o - aNextT[k]) < Math.Abs(b - aNextT[k]))) b = o;
+        return b;
+    }
+
+    int Target(double t)        // the next activation whose note is still on the highway or to come
+    {
+        for (int k = 0; k < aNextT.Length; k++) if ((t - (t0 + corr + aNextT[k] - TravelS) - track.TargetLate) * track.Speed < Highway.Last) return k;
+        return -1;
+    }
+
+    Marks LookAt(double t)
+    {
+        var m = new Marks { Tau = double.NaN };
+        lock (lk)
+        {
+            if (!Marking || tracked != plan) return m;
+            double shift = t0 + corr - TravelS; int k = Target(t);
+            if (k >= 0 && double.IsNaN(Pressed(k)))
+            {
+                double tau = (t - aNextT[k] - shift - track.TargetLate) * track.Speed;
+                if (tau > Highway.First && tau < Highway.Last) { m.Tau = tau; m.Lane = aNextL[k]; }
+            }
+        }
+        return m;
     }
 
     // ---------------------------------------------------------------- drawing
@@ -713,14 +800,13 @@ public class OdOverlay : Form
         {
             Txt(g, "Listening ...", Mid, Color.White, 12, 8);
             Txt(g, Fit(g, hudRead != "" ? "reads: " + hudRead : early.Count + " notes seen", Small, false), Small, Color.Gray, 14, 36);
-            Txt(g, c("no Overdrive until the song is known", "no Overdrive yet"), Small, Color.Gray, 14, 56);
+            Txt(g, c("no Overdrive until the song is known   F9 = start over", "F9 = start over"), Small, Color.Gray, 14, 56);
             return true;
         }
         if (state == After)
         {
             Txt(g, "Song finished", Mid, Color.White, 12, 8);
-            Txt(g, afterLearn ? c("open the results (STATS) now", "open STATS now") : Fit(g, lastResult, Small, false), Small,
-                afterLearn ? Color.Gold : Color.Silver, 14, 36);
+            Txt(g, c("open the results (STATS) now", "open STATS now"), Small, Color.Gold, 14, 36);
             Txt(g, statsHits > 0 ? "reading the results ..." : c("F8 = do not wait for the results", "F8 = do not wait"), Small, Color.Gray, 14, 56);
             if (busy != "") Txt(g, busy, Small, Color.Gray, 14, 74);
             return true;
@@ -742,7 +828,7 @@ public class OdOverlay : Form
             }
         }
         Txt(g, Fit(g, line, Small, false), Small, lc, 14, 56);
-        Txt(g, "F10 = close", Small, Color.Gray, 14, Compact ? 76 : 154);
+        Txt(g, "F9 = start over   F10 = close", Small, Color.Gray, 14, Compact ? 76 : 154);
         return true;
     }
 
@@ -769,7 +855,7 @@ public class OdOverlay : Form
             if (double.IsNaN(t0) && Compact) { Txt(g, "Ready", Big, Color.White, 10, 10);
                 Txt(g, state == Fixed ? "first note: " + LaneName[nl[0]] : Clip(plan.Title, 30), Mid, Color.Silver, 14, 60); return; }
             if (double.IsNaN(t0)) { Txt(g, state == Fixed ? "Ready – play the first note" : Clip("Ready – " + plan.Title, 34), Big, Color.White, 14, 10);
-                Txt(g, "first note: " + LaneName[nl[0]] + (state == Fixed ? "   (F8 = restart, F10 = close)" : "   (F8 = learn it again, F10 = close)"), Mid, Color.Silver, 14, 56); return; }
+                Txt(g, "first note: " + LaneName[nl[0]] + (state == Fixed ? "   (F8 = restart, F10 = close)" : "   (F9 = start over, F10 = close)"), Mid, Color.Silver, 14, 56); return; }
             double now = Now();
             int k = -1;
             for (int i = 0; i < aT.Length; i++) if (aT[i] > now - 0.4) { k = i; break; }
@@ -800,7 +886,7 @@ public class OdOverlay : Form
             Txt(g, string.Format(CultureInfo.InvariantCulture, "OD {0}/{1} in {2:0} s", k + 1, aT.Length, Math.Ceiling(dt)), Mid, Color.Gray, 12, 10);
             using (var b = new SolidBrush(c)) g.FillRectangle(b, 14, 48, 26, 14);
             Txt(g, LaneName[aNextL[k]] + " (after " + LaneName[aPrevL[k]] + ")", Small, Color.Gray, 46, 46);
-            if (state == Advice && !plan.Complete) Txt(g, Fit(g, "incomplete, F8 = relearn", Small, false), Small, Color.Gold, 14, 72);
+            if (state == Advice) Txt(g, Fit(g, plan.Complete ? "F9 = start over" : "incomplete, F8 = relearn", Small, false), Small, plan.Complete ? Color.Gray : Color.Gold, 14, 72);
             return;
         }
         if (dt > 0.07)
@@ -917,6 +1003,12 @@ public class OdOverlay : Form
             else if (ScreenSync)
             {
                 timing = "No note was seen on the screen (is the game at 1920x1080 on the main monitor?): synced from key presses.\n";
+            }
+            if (behind.Count > 10)
+            {
+                var v = new List<double>(behind); v.Sort();
+                timing += string.Format(CultureInfo.InvariantCulture, "The frame vs the note on the screen: median {0:+0;-0} ms (+ = behind), 10-90 % {1:+0;-0} to {2:+0;-0} ms over {3} pictures, drawn {4:0} ms ahead\n",
+                    v[v.Count / 2] * 1000, v[v.Count / 10] * 1000, v[v.Count * 9 / 10] * 1000, v.Count, MarkPainter.Lead * 1000);
             }
             var presses = new List<KeyValuePair<double, int>>();        // song time, lane (-1 = OD key)
             foreach (var kv in log)
