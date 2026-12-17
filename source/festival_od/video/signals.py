@@ -59,6 +59,7 @@ class VideoConfig:
     lift_tint: float = 0.35           # a lift glued to its note may be tinted instead of grey (blue lane): below this
     lift_side: float = 0.55           # a triangle by its SHAPE: the note's sides are darker than this x its centre ...
     lift_side_s: float = 0.04         # ... for at least this long (a spark below a glowing note: at most 0.033 s) ...
+    spark_max_s: float = 0.034        # ... on a fast highway too: a spark's length does not depend on the highway speed
     lift_base_s: float = 0.012        # ... with a flat base this long (a spark is a thin streak); needs the lane profile
     # song state (v0.3): the highway is on screen when the coloured rings at the hit line are visible.
     # Empty ring_x = off (the whole video is treated as playing).
@@ -281,13 +282,16 @@ def detect_events(times: Sequence[float], colors: np.ndarray, cfg: VideoConfig,
     frames on the scan row, its brightest part falls between two frames and the darker outer lanes peaked at 47-88
     (8 of 303 notes lost on Alien Boy)."""
     events, stats = _detect_events(times, colors, cfg, wide, grid, profile)
-    k = stats[0]["head_s"] / cfg.head_ref_s if events else 1.0
+    k = stats[0]["speed_head_s"] / cfg.head_ref_s if events else 1.0
     if cfg.fast_hi_fraction > 0 and k < cfg.fast_highway:
         fast = replace(cfg, min_pulse_s=cfg.min_pulse_s * k,
                        head_min_s=cfg.head_min_s * k, head_max_s=cfg.head_max_s * k, merge_onset_s=cfg.merge_onset_s * k,
-                       lift_gap_max_s=cfg.lift_gap_max_s * k, lift_side_s=cfg.lift_side_s * k, lift_base_s=cfg.lift_base_s * k)
-        his = [min(cfg.hi_threshold, max(2 * cfg.lo_threshold, cfg.fast_hi_fraction * x["ref"] or cfg.hi_threshold))
-               for x in stats]
+                       lift_gap_max_s=cfg.lift_gap_max_s * k, lift_side_s=max(cfg.lift_side_s * k, min(cfg.lift_side_s, cfg.spark_max_s)),
+                       lift_base_s=cfg.lift_base_s * k)
+        # a lane with hardly any note above hi_threshold (ref 0) is the darkest one: it takes the others' typical peak
+        refs = [x["ref"] for x in stats if x["ref"] > 0]
+        usual = float(np.median(refs)) if refs else cfg.hi_threshold / cfg.fast_hi_fraction
+        his = [min(cfg.hi_threshold, max(2 * cfg.lo_threshold, cfg.fast_hi_fraction * (x["ref"] or usual))) for x in stats]
         events, stats = _detect_events(times, colors, fast, wide, grid, profile, his)
     return events, stats
 
@@ -356,6 +360,9 @@ def _detect_events(times, colors, cfg: VideoConfig, wide=None, grid=None, profil
     durs = [q[1] - q[0] for x in raw for q in x[7]]
     heads = [x for x in durs if cfg.head_min_s <= x <= cfg.head_max_s]
     head = float(np.median(heads)) if heads else 2 * cfg.head_min_s   # typical note-head duration (taps only)
+    # for the highway speed: when most pulses are shorter than head_min_s, the heads are (track speed 3 and more)
+    short = [x for x in durs if x < cfg.head_min_s]
+    speed_head = float(np.median(short + heads)) if len(short) > len(heads) else head
     raw = _split_lifts(raw, t, s, colors, cfg, None if profile is None else _widths(profile, cfg))
     events = []
     last_white = {}
@@ -382,7 +389,7 @@ def _detect_events(times, colors, cfg: VideoConfig, wide=None, grid=None, profil
         last_white[lane] = min(ratios)
     events.sort(key=lambda e: e.time)
     for st in stats:
-        st["head_s"] = round(head, 4)
+        st["head_s"], st["speed_head_s"] = round(head, 4), round(speed_head, 4)
     return events, stats
 
 

@@ -45,7 +45,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   song has no robust plan), `--best` / `--safe` = those plans, `--json FILE` = that file. F8 get
   ready, F10 close (report). A hold activation is cued at its target time ("press SPACE while holding ...");
   activating during a hold is the user's practice, its exact scoring (hold ticks after the press doubled) is assumed.
-- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (60 tests, all pass, in WSL and with
+- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (62 tests, all pass, in WSL and with
   the Windows Python). The
   overlay has no unit tests: replay a capture as the screen, `FestivalOD.exe --replay FILE.fcap --fast --no-sound`
   (prints song start / recognition / end; `--no-ocr` = notes only, `--songs-dir DIR` = other plans, without
@@ -191,7 +191,10 @@ changes measure numbers.
   47-88). `detect_events` now sees the short heads (< 0.75 x `head_ref_s`) and runs again with the times scaled and a lower
   start threshold per lane (0.4 x its typical peak): 303 of 303, no false note, same phrases. The 0.4 is narrow (0.35: two
   false notes from the fading highway, 0.45: one lost) and comes from this one song. Eight recordings at speed 1 give the same plans as before. NOT checked: lifts at speed 2, speeds
-  over 2 or under 1.
+  over 2 or under 1 (made-up data only: heads under `head_min_s` are recognised, a lane with < 5 strong notes takes the other
+  lanes' typical peak). `spark_max_s` keeps the lift-by-shape limit at 0.034 s at any speed (a guess: sparks are an effect, not part
+  of the highway; Alien Boy at speed 2 showed none), so lifts behind notes may be missed there.
+- The travel is saved only when at least half of the lane presses match (`min_share`): real takes 98 %, random presses 6-16 %.
 - `LiveOnsets` vs Python on 3 captures: no false notes, 86–94 % of notes (chords of 3+ lanes and lifts dropped),
   +4 ms. DXGI on the desktop: 0.5 ms per frame.
 - In game (2026-12-04): `--capture-test` 57 fps. Alien Boy `--learn` 49 fps = the game's own frame rate (even ~20 ms

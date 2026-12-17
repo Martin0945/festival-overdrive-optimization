@@ -434,7 +434,7 @@ public class OdOverlay : Form
         {
             state = forceLearn ? Learning : Listening; fixedLearn = forceLearn; forceLearn = false;
             armed = false; plan = null; byText = false; note = fixedLearn ? "learning it again (F8)" : ""; againFolder = "";
-            if (!double.IsNaN(NewTravelS)) TravelS = NewTravelS;
+            if (!double.IsNaN(NewTravelS)) { TravelS = NewTravelS; NewTravelS = double.NaN; }
             early.Clear(); earlyKeys.Clear(); match = new SongMatch(Songs);
             songT = t; ocrT = -1e9; endT = double.NaN; takeNotes = 0; statsHits = 0; hudRead = ""; hudTexts.Clear(); roadT = t; otherText = 0;
         }

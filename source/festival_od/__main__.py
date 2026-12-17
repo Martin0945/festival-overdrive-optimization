@@ -366,9 +366,10 @@ def tidy_captures(a, plan, good):
     return (CAPTURES + ", ".join(names) if names else None), msg
 
 
-def measure_travel(a, cfg, events, min_presses=30):
+def measure_travel(a, cfg, events, min_presses=30, min_share=0.5):
     """Live capture with key presses: the note travel scan row -> hit line for the overlay's screen sync, saved to
-    songs/settings.json (the overlay reads it there). -> a summary line, or None."""
+    songs/settings.json (the overlay reads it there). At least min_share of the presses must match: presses without any
+    relation to the notes still match 6-16 % at some travel. -> a summary line, or None."""
     from .video.source import FCAP_EXT, open_source, press_offset
     if not a.chart.lower().endswith(FCAP_EXT):
         return None
@@ -377,8 +378,9 @@ def measure_travel(a, cfg, events, min_presses=30):
     if not lane_vk or not src.keys:
         return None
     off, n = press_offset(events, src.keys, lane_vk, cfg.travel_s)
-    if off is None or n < min_presses:
-        return f"Key presses: only {n} matched the notes, the note travel for the screen sync is not measured."
+    total = sum(1 for _, vk, down in src.keys if down and vk in lane_vk)
+    if off is None or n < max(min_presses, min_share * total):
+        return f"Key presses: only {n} of {total} matched the notes, the note travel for the screen sync is not measured."
     if src.header.get("mode") != "learn":
         # a run with a plan (overlay --log) follows the overlay's cues; captures before v0.6's shared clock even had
         # the keys on another clock. Only a --learn take sets the travel every song uses.

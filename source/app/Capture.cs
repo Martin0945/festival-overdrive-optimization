@@ -89,7 +89,7 @@ public static class Capture
         foreach (var l in (IEnumerable)Cfg["lanes"]) laneX.Add(Array.ConvertAll(Ints(l), x => x - scan.X0));
         var live = new LiveOnsets(laneX.ToArray(), Num(Cfg, "hi_threshold"), Num(Cfg, "lo_threshold"), Num(Cfg, "fall_fraction"), Num(Cfg, "signal_mix"));
         rec.Live = live; rec.LiveRegion = scan.Id;
-        OdOverlay.Cap = rec; OdOverlay.Live = live; OdOverlay.TravelS = travel;
+        OdOverlay.Cap = rec; OdOverlay.Live = live; OdOverlay.TravelS = travel; OdOverlay.NewTravelS = double.NaN;
     }
 
     // scan row -> hit line (s): measured from a learned take's key presses (songs\settings.json), else the config's guess

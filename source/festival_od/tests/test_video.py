@@ -608,6 +608,46 @@ class LiveCapture(unittest.TestCase):
         self.assertTrue(all(e.white > 0.9 for e in fast))
         self.assertEqual(len(found(5)), 32)               # speed 1: the limits stay as they were
 
+    def test_fast_highway_dark_lane_and_very_short_heads(self):
+        cfg = VideoConfig(scan_y=SCAN_Y, lanes=LANES, hi_threshold=70, lo_threshold=20, signal_mix=0.5)
+
+        def found(head, fps, weak):                       # 40 notes in each of three lanes; weak(i) = a dark note
+            t = np.arange(0, 33, 1 / fps)
+            col = np.full((len(t), 3, 3), 60.0)
+            for i in range(120):
+                a = 1 + 0.25 * i
+                cover = np.clip(np.minimum(t + 1 / fps, a + head) - np.maximum(t, a), 0, 1 / fps) * fps
+                col[:, i % 3] += (cover * (62 if weak(i) else 120))[:, None]
+            return len(detect_events(t, col, cfg)[0])
+        # speed 2: lane 0 has only 4 notes over hi_threshold, too few for a typical peak of its own
+        self.assertEqual(found(0.0385, 60, lambda i: i % 3 == 0 and i % 30 != 0), 120)
+        # speed 3 and 4: the heads are shorter than head_min_s
+        self.assertEqual(found(0.0257, 100, lambda i: i % 10 == 0), 120)
+        self.assertEqual(found(0.0193, 100, lambda i: i % 10 == 0), 120)
+
+    def test_travel_is_not_saved_from_unrelated_presses(self):
+        import json
+        import os
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+        from festival_od.__main__ import measure_travel
+        from festival_od.video.signals import Event
+        rnd = np.random.default_rng(1)
+        lanes = [65, 66, 67, 68, 69]
+        ev = [Event(t, t + 0.05, int(rnd.integers(0, 5)), 0.0) for t in np.sort(rnd.uniform(0, 180, 870))]
+        good = [(e.time + 0.31 + rnd.normal(0, 0.015), lanes[e.lane], True) for e in ev]
+        noise = [(t, lanes[int(rnd.integers(0, 5))], True) for t in np.sort(rnd.uniform(0, 180, 800))]
+        with tempfile.TemporaryDirectory() as d:
+            for keys, saved in ((noise, False), (good, True)):
+                src = SimpleNamespace(header=dict(lane_vk=lanes, mode="learn"), keys=keys)
+                with mock.patch("festival_od.video.source.open_source", return_value=src):
+                    measure_travel(SimpleNamespace(chart="x.fcap", out_dir=d), VideoConfig(), ev)
+                f = os.path.join(d, "settings.json")
+                self.assertEqual(os.path.exists(f), saved)
+            with open(f, encoding="utf-8") as fh:
+                self.assertAlmostEqual(json.load(fh)["travel_s"], 0.31, delta=0.005)
+
     def test_press_offset(self):
         from festival_od.video.signals import Event
         from festival_od.video.source import press_offset
