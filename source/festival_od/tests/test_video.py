@@ -548,7 +548,7 @@ class LiveCapture(unittest.TestCase):
             with open(plan, "w") as f:
                 f.write(f"Song   [good.fcap]\n{line}\n")
             line, msg = tidy_captures(SimpleNamespace(chart=os.path.join(d, "play.fcap")), plan, good=True)
-            self.assertEqual(line, "Learn captures: good.fcap")                # not a -Learn take: list kept as is
+            self.assertEqual(line, "Learn captures: good.fcap")                # not a --learn take: list kept as is
             self.assertTrue(os.path.isfile(os.path.join(d, "good.fcap")))
 
     def test_note_record_sets_the_mode_after_the_take(self):

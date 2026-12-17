@@ -7,24 +7,24 @@ from a `.mid`/`.chart` supplied by the user or from extraction of the user's own
 ## Folders (since 2026-12-17)
 `FestivalOD\` = the built program (start `FestivalOD.exe`), `songs\` = plans, `recordings\` = videos and captures (was `data`),
 all three git-ignored; `source\` = all code: `app\` (C#), `festival_od\` (Python), `build.cmd`, `festival_od.spec`,
-`requirements.txt`, the old `overlay.*`; `source\build\` = temporary files and the zip. **Python commands run in `source\`**,
+`requirements.txt`, `overlay.cmd`; `source\build\` = temporary files and the zip. **Python commands run in `source\`**,
 paths below without a folder are relative to it.
 
 ## Goal and usage
 Find where to activate Overdrive for the highest score: video → chart → DP optimizer → overlay cues while playing.
 - `python3 -m festival_od ../recordings/SONG.mp4 [--timesig 3/4] [--name X] [--debug]` → `songs/TITLE_INSTRUMENT/`
   (overlay.json, plan.txt; `--debug` adds chart.mid, events.csv, phrases.png). With a `.mid`/`.chart` it only optimizes.
-  A live capture `recordings/live_*.fcap` (overlay `-Learn`, or a song learned in the automatic mode: both `mode: learn`)
+  A live capture `recordings/live_*.fcap` (overlay `--learn`, or a song learned in the automatic mode: both `mode: learn`)
   is analysed the same way. plan.txt lists the song's learn captures (`Learn captures:`); a good take (no WARNING, no phrase from
   another take, exact note count or no more `missing` than the `ok` plan before it: `replaces_captures`) deletes the older ones
-  (`tidy_captures`), a failed take keeps them. Plan-run (`-Log`) and `-CaptureTest` captures are never deleted.
+  (`tidy_captures`), a failed take keeps them. Plan-run (`--log`) and `--capture-test` captures are never deleted.
 - **Plan status** (v0.7, in every `overlay*.json` with `phrases` [start, end in s] and `lost` [phrase numbers]):
   `ok` = note count matches the results screen (1–2 missing notes accepted since 2026-12-16, user's choice: `MISSING_OK`,
   stored as `missing`; extra notes are not) and no WARNING; `unchecked` = no results screen, no WARNING;
   `incomplete` = any WARNING (lost phrase, wrong count, pause near notes, song left from the pause menu). A JSON
   without `status` counts as incomplete when its plan.txt has a WARNING line, else ok. The last line printed is
   `RESULT {json}` (folder, title, status, notes, phrases, message) – the overlay reads it.
-- **Merging takes** (`video/merge.py`, `--merge FILE...`; a `-Learn` capture merges the song's listed captures by
+- **Merging takes** (`video/merge.py`, `--merge FILE...`; a `--learn` capture merges the song's listed captures by
   itself): a note glows if it glowed in any take; a phrase is lost only if no take that shows it in that length
   has the bar jump. Takes are paired note by note with a running offset (two recordings of Basket Case differ by
   −59…+45 ms around the best shift and drift ~40 ms in 40 s; 100 ms pairing window); below 90 % paired notes a
@@ -40,16 +40,16 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   the worst case of an Overdrive press up to ±50 ms off. A press on a note still plays that note (verified rule), so
   only the window end moves; off a note the start moves too. An early press must still come after the phrase
   that fills the bar. plan.txt shows all three scores and the worst case of the optimal and the robust plan.
-- Overlay: `sh overlay.sh SONG` (WSL) or `.\overlay.cmd SONG`; **no name = automatic mode** (v0.7, section below;
-  with `-NoCapture` or no screen capture: the newest song). Robust plan by default (the best one where a
-  song has no robust plan), `-Best` / `-Safe` = those plans, `-Json FILE` = that file. F8 get
+- Overlay: `FestivalOD.exe SONG [options]` (or `source\overlay.cmd`, which only starts it); **no name = automatic mode** (v0.7, section below;
+  with `--no-capture` or no screen capture: the newest song). Robust plan by default (the best one where a
+  song has no robust plan), `--best` / `--safe` = those plans, `--json FILE` = that file. F8 get
   ready, F10 close (report). A hold activation is cued at its target time ("press SPACE while holding ...");
   activating during a hold is the user's practice, its exact scoring (hold ticks after the press doubled) is assumed.
 - Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (58 tests, all pass, in WSL and with
   the Windows Python). The
-  overlay has no unit tests: replay a capture as the screen, `.\overlay.ps1 -Replay FILE.fcap -ReplayFast -NoSound`
-  (prints song start / recognition / end; `-NoOcr` = notes only, `-SongsDir DIR` = other plans, without
-  `-ReplayFast` in real time with the window, `-ReplayKeep -TakesDir DIR` = the take is kept and analysed).
+  overlay has no unit tests: replay a capture as the screen, `FestivalOD.exe --replay FILE.fcap --fast --no-sound`
+  (prints song start / recognition / end; `--no-ocr` = notes only, `--songs-dir DIR` = other plans, without
+  `--replay-fast` in real time with the window, `--replay-keep --takes-dir DIR` = the take is kept and analysed).
 - Environment: Windows + WSL; OpenCV runs via `wsl -e python3` or the Windows Python 3.13 (`requirements.txt`; **OpenCV
   must stay < 5**: 5.1 converts video frames to RGB differently, notes moved by up to 59 ms). Videos in `recordings/`,
   outputs in `songs/` – both git-ignored. Nothing is generated per song; debug files only behind `--debug`.
@@ -67,22 +67,17 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   for emergencies), `Recorder` (strips → gzip `.fcap`, keys too; one file per take, the capture thread runs on between
   takes), `LiveOnsets` (notes on the scan row for the sync), `SongWatch` (song start / end), `HudLook` (white-text
   share, pause menu, OCR images), `FcapReplay` (a `.fcap` as the screen, for tests).
-  Compiled together with overlay.ps1's C# in one Add-Type (the using lines are merged).
-- `overlay.ps1` – Windows overlay (PowerShell 5.1, WinForms, nothing to install). On-screen texts in English.
-  C# classes: `SongPlan` (one overlay JSON), `SongMatch` (recognition), `Analyses` (background `wsl python3 -m
-  festival_od`), `OdOverlay` (window, sync, automatic mode), `LearnForm`, `CapTestForm`. `overlay.cmd` and
-  `overlay.ps1` have CRLF line ends: edit them with the Edit tool, `sed -i` in Git Bash turns them into LF.
 
 ## Application (v0.8, first in game 2026-12-17: three songs in a row ended and followed by themselves, Fat Lip learned: 492 notes, then 4/4 activations on time) – `app/*.cs`, `build.cmd`
 - The exe runs = it cannot be replaced: never stop the user's program, rename it (`FestivalOD.old.exe`) and build; `FOD_OUT=build\test` builds elsewhere.
 - `build.cmd [--no-analyze | --zip]` → `..\FestivalOD\FestivalOD.exe` (the built-in csc.exe: **C# 5 only**, WinRT from the
   `.winmd` files) + `analyze\` (PyInstaller, `festival_od.spec`, entry `frozen.py`) + the zip (`build\`).
-- `overlay.ps1` / `overlay.cmd` / `overlay.sh` stay until the exe is proven in game; until then a change of the overlay's
-  C# belongs in **both** `overlay.ps1` and `app/`. Then: delete them, `overlay.cmd` = wrapper of the exe.
+- The old scripts `overlay.ps1` / `overlay.sh` were deleted on 2026-12-17 (in git up to v0.8.0-beta); their option names
+  (`--no-sound`) still work. `*.cmd` files have CRLF line ends.
 - Files: `Program` (modes), `Options` (defaults + command line, `--help`), `Settings` (`settings.json` next to the exe),
   `MainForm` + `Controls` (no argument or `--window`; dark look, song list, settings, tray, the silent `Toast`), `AutoMode` (start / stop of the automatic
   mode), `Capture`, `Ocr`, `Analyses` (runner: packed exe → Windows Python with OpenCV → WSL), `AppPaths`, `Log` (every
-  line to the terminal); `SongPlan`, `SongMatch`, `OdOverlay`, `LearnForm`, `CapTestForm` = the C# of `overlay.ps1`.
+  line to the terminal); `SongPlan`, `SongMatch`, `OdOverlay`, `LearnForm`, `CapTestForm` = the overlay itself. On-screen texts in English.
 - **The window is for everyday use (user's choice, 2026-12-17): little information** – no note counts, dates, activation times,
   log or status words; only title, artist, instrument, score, "Learn again" for an incomplete plan. A
   click on a song = its page (scores of the three plans and without Overdrive, number of activations). **Debugging = Log mode**
@@ -94,7 +89,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   `FestivalOD\songs` would switch the development build away from the project's songs.**
 - Settings are saved 0.6 s after a change and apply after the song (the overlay restarts in Waiting). "Learn again next time" = folder names in
   `learn_again`; the song is recognised, then learned as with F8, and the mark goes when its take is done.
-- Tests: `--replay FILE --fast` prints the same lines as `overlay.ps1 -Replay FILE -ReplayFast` (six captures compared);
+- Tests: `--replay FILE --fast` = the automatic mode on a capture, as text;
   `--settings FILE --songs DIR --takes DIR [--replay FILE [--keep]] [--shot BASE]` = the main window on test folders, a
   picture of both pages (with `--fast` the window never ends). The sizes follow the Windows scaling by hand (`Px`): the process is DPI aware for the capture.
 - Windows vs WSL vs packed exe (4 recordings, 2 captures): identical `overlay*.json`. Video frame times are rounded to
@@ -118,7 +113,7 @@ instrument comes from the HUD; `.mid` input: `--instrument`): **Lead** 4x, 33.34
 the first samples; base model 48,170 vs game 48,059. Drums: 4x, points not measured; Bass: not measured. The scoring document's 30 / 12 / 1 is wrong.
 The model is within about ±2 % of played runs; the cause of the error is unknown (Good < Perfect was tested on Basket
 Case and is NOT confirmed). To find it: record a run with Overdrive and compare the score after every activation.
-Played runs with the overlay (2026-12-03, `-Log`; "model" = the chart scored with the logged Overdrive presses, so the
+Played runs with the overlay (2026-12-03, `--log`; "model" = the chart scored with the logged Overdrive presses, so the
 press timing is taken out – it cost 0 to 0.3 %): Die With A Smile best plan 155,407 vs model 158,007 (−1.6 %, 54 %
 Perfect); Basket Case best plan 64,612 vs 66,592 (−3.0 %, 46 % Perfect; the earlier run with 59 % Perfect was
 −0.8 %); Misery Business safe plan 141,160 vs 144,737 (−2.5 %, 57 % Perfect). Tap Vocals: the game is always 1.6–3 %
@@ -182,23 +177,23 @@ changes measure numbers.
 - Checked on the 4 recordings via `tofcap`: same notes (times within 1 ms), phrases, HUD name, results check; scores
   within 25 points; play/break edges ±0.2 s (rings at 10 fps, every 4th row).
 - `travel_s` (scan row → hit line): ~0.40 s from the rings (±20 ms, too noisy), the same on 173 and 90 BPM songs
-  (note speed constant). The real value comes from key presses in a `-Learn` capture (`press_offset`, ≥ 30 presses)
-  → `songs/settings.json` (only from a `mode: learn` capture; plan runs only print it), which the overlay prefers over `video_config.json`. In game (Alien Boy `-Learn`, 297
+  (note speed constant). The real value comes from key presses in a `--learn` capture (`press_offset`, ≥ 30 presses)
+  → `songs/settings.json` (only from a `mode: learn` capture; plan runs only print it), which the overlay prefers over `video_config.json`. In game (Alien Boy `--learn`, 297
   presses): **0.294 s** – the ring estimate was 0.1 s too high (presses include the player's own timing).
   `songs/settings.json` now holds 0.3175 s (785 presses, `live_20261204_202848.fcap`).
 - `LiveOnsets` vs Python on 3 captures: no false notes, 86–94 % of notes (chords of 3+ lanes and lifts dropped),
   +4 ms. DXGI on the desktop: 0.5 ms per frame.
-- In game (2026-12-04): `-CaptureTest` 57 fps. Alien Boy `-Learn` 49 fps = the game's own frame rate (even ~20 ms
+- In game (2026-12-04): `--capture-test` 57 fps. Alien Boy `--learn` 49 fps = the game's own frame rate (even ~20 ms
   frame steps), with a ~70 ms stall every ~5.05 s (not from our code: the last CaptureTest had none). Stalls split
   holds into two notes (309 vs 303) → `detect_pulses` treats only gaps ≥ 0.25 s as cuts. Then the capture equals the
   OBS video: 303 notes, same holds/phrases/glowing notes, onsets ±13 ms (IQR), hold ends ±20 ms, base score −0.3 %.
-- First plan run with screen sync (Alien Boy, `-Log`, 99.5 fps): the sync locked (first note missed, fixed by
+- First plan run with screen sync (Alien Boy, `--log`, 99.5 fps): the sync locked (first note missed, fixed by
   `Resync`), but the overlay was 0.68 s late – the window had its own stopwatch, started after the capture's. Now
   one clock (`OdOverlay.Clock`) for window, key hook and capture. Re-test (best plan, 101.6 fps, 1 miss): all 8
   activations on time (+19 to +60 ms, one −19 ms), presses vs screen notes median −10 ms over 269 presses.
 
 ## Automatic mode (v0.7) – in the game since 2026-12-16
-- In game (2026-12-16, three songs in one run, `-Log`): Congratulations and Alien Boy recognised from the text in
+- In game (2026-12-16, three songs in one run, `--log`): Congratulations and Alien Boy recognised from the text in
   4–5 s, Bling-Bang-Bang-Born from its notes in 4 s; Alien Boy 8/8 activations on time, Congratulations 6/8 (the
   other two were pressed one and two notes early by the player, the cue was right); F8 re-learning, a song given
   up after 20 s and started again, the analysis in the background. Bling: 851 of 878 notes → 876 after the lift and
@@ -229,7 +224,7 @@ changes measure numbers.
   A song named by the text whose first 20+ screen notes never lock → "notes do not match the plan", learned.
 - Takes: one `.fcap` per song, opened at the song start. Learning → `mode: learn`, analysed in the background
   (`Analyses`, one at a time), the RESULT line is shown and the plans are reloaded. Advice → kept (`mode: play`)
-  only with `-Log`, else deleted. F10 during a song drops its take (a part of a song is no chart).
+  only with `--log`, else deleted. F10 during a song drops its take (a part of a song is no chart).
 - Replay of the six recordings (`tofcap` with the HUD strips recorded all the time, plans of 12 song folders):
   song start equal to Python's highway start in all six; the end comes 3–10 s after the highway (HUD fades);
   Basket Case's 28 s break does not end the song; first note within 4 ms of Python's. Text recognition after
@@ -237,7 +232,7 @@ changes measure numbers.
   With A Smile); notes alone after 6.3 / 10.7 / 14.4 / 3.1 / 14.8 s. Without the song's own plan the best other
   chart fits 30–50 % of 20 notes → unknown; no song was taken for another. A plan named Alien Boy holding the
   Misery Business chart → "notes do not match" 12.7 s after the song start.
-- End to end in real time (`-Replay ... -ReplayKeep`, test folders): Alien Boy without a plan → take of 37 MB →
+- End to end in real time (`--replay ... --replay-keep`, test folders): Alien Boy without a plan → take of 37 MB →
   analysed in the background → 303 notes, 8 phrases, results screen matches, 96,135 (video: 96,134) → "learned";
   replayed again → advice, first note within 4 ms, sync offset −15 ms. Basket Case against the plan of the broken
   take (76 notes, phrase 2 lost, left from the pause menu) → "its plan is incomplete, learning it again", window
@@ -261,9 +256,9 @@ Sync from the screen (default when DXGI works and the screen is 1920×1080): the
 with 12+ notes and no fit, up to 30 s later in the chart for a false first onset, 3/4 of the notes must fit);
 presses are only logged and the report shows their offset against the screen clock. Until the screen shows a note,
 presses run the clock (game on another monitor ...); the first screen note takes over. Replayed on the Alien Boy plan
-run (false onset 3/8/25 s early, screen notes only after 10 s, keys only): song start within 4 ms in every case. `-NoCapture` or no capture → key
+run (false onset 3/8/25 s early, screen notes only after 10 s, keys only): song start within 4 ms in every case. `--no-capture` or no capture → key
 sync: first D/F/J/K/L press after F8, then the clock offset (±0.5 s) where most of the last 24 presses hit a note in
 the same lane (60 ms). Overlay windows stay off the captured strips (hiding them from the capture with `SetWindowDisplayAffinity` cut the
-capture to 5 fps in game). DXGI raises the GPU scheduling priority like OBS (in-game capture was 17-30 fps without). `-Compact`, `-Log` (press log next to the JSON, its last line names the plan file), `-ReplayLog` (uses that plan; a log without it = best), `-DemoAt/-DemoShot` (test
+capture to 5 fps in game). DXGI raises the GPU scheduling priority like OBS (in-game capture was 17-30 fps without). `--compact`, `--log` (press log next to the JSON, its last line names the plan file), `--replay-log` (uses that plan; a log without it = best), `--demo-at/--demo-shot` (test
 without the game), audio count-in options. The game must run in Windowed Fullscreen. Lifts played by releasing a key
 are not logged.

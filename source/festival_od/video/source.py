@@ -288,7 +288,7 @@ def press_offset(events, keys, lane_vk: Sequence[int], guess: float = 0.4, windo
 
 
 def summary(path: str) -> str:
-    """Capture check (overlay -CaptureTest): frame rate, gaps, repeated frames, records per region."""
+    """Capture check (overlay --capture-test): frame rate, gaps, repeated frames, records per region."""
     src = open_source(path)
     if src.kind != "fcap":
         return f"{path}: not a live capture"

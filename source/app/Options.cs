@@ -104,7 +104,7 @@ public class Options
         new Opt("help", "", null, (o, v) => o.Help = true, "this list"),
     };
 
-    // --od-key, --OdKey and -OdKey (the script's names) are the same option
+    // --od-key, --OdKey and -OdKey (the names of the old script) are the same option
     static string Plain(string s) { return s.Replace("-", "").ToLowerInvariant(); }
 
     public static Options Parse(string[] args) { return Parse(args, new Options()); }

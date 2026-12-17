@@ -1,6 +1,6 @@
 // Live screen capture for the overlay (v0.6): a few strips of the screen -> .fcap (format: festival_od/video/source.py).
 // DXGI Desktop Duplication (every new desktop frame with its present time); GDI BitBlt as a fallback.
-// Compiled by overlay.ps1 with Add-Type (C# 5, .NET Framework 4.5: nothing to install).
+// C# 5, .NET Framework 4.8 (build.cmd).
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -681,7 +681,7 @@ public class Recorder
         EndTake();
         Thread[] ws; lock (writers) ws = writers.ToArray();
         foreach (var w in ws) w.Join();              // every take is on disk (and its TakeClosed has run)
-        // free the desktop duplication and its GPU textures (every -Learn take makes a new source; leaked ones made
+        // free the desktop duplication and its GPU textures (every --learn take makes a new source; leaked ones made
         // DuplicateOutput fail after a few takes). Not while the capture thread may still use it.
         if (joined) src.Dispose();
     }
@@ -697,7 +697,7 @@ public class Recorder
 }
 
 // ------------------------------------------------------------------------------------------------ replay (tests)
-// A saved .fcap played back as the screen (overlay -Replay: the automatic mode without the game). Every scan record is
+// A saved .fcap played back as the screen (overlay --replay: the automatic mode without the game). Every scan record is
 // a frame; the other strips show their latest record, or black when that is older than StaleS (a strip that was
 // not recorded all the time). RealTime: frames come at their own pace on the caller's clock, else as fast as read.
 public class FcapReplay : IScreenSource

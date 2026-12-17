@@ -7,7 +7,7 @@ folder `source`, in Windows or WSL; `festival_od.spec` packs it as `analyze\fest
 ## One command
 `python3 -m festival_od VIDEO.mp4 [--timesig 3/4] [--bpm auto|120] [--tempo-map map.json] [--name NAME] [--debug]`
 extracts the chart, optimizes and writes `songs/NAME/` (`overlay.json`, `plan.txt`; with `--debug`
-also `chart.mid`, `events.csv` and `phrases.png`). Start the overlay with `sh overlay.sh NAME` (WSL) or `.\overlay.cmd NAME`.
+also `chart.mid`, `events.csv` and `phrases.png`). `FestivalOD.exe` recognises the song and shows its plan.
 
 ## Optimizer
 ```
@@ -15,7 +15,7 @@ python3 -m festival_od song.mid --list-tracks
 python3 -m festival_od song.mid --track "PART GUITAR" --difficulty expert
 python3 -m festival_od song.chart                      # Clone Hero / YARG format
 python3 -m festival_od song.mid --rules my_rules.json
-python3 -m festival_od song.mid --track "PART GUITAR" --overlay overlay_song.json   # data for overlay.ps1
+python3 -m festival_od song.mid --track "PART GUITAR" --overlay overlay_song.json   # data for FestivalOD.exe --json
 ```
 Output: base score, optimal score and the list of activations
 (measure, beat in measure, time from the first note, bar fill, gain).

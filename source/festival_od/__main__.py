@@ -6,7 +6,7 @@ import sys
 from .model import Rules
 from .parsers import load_chart, list_midi_tracks
 from .optimizer import Optimizer, safe_spots
-from .runtime import FROZEN, app_dir, rel_path, resource_dir, setup_output
+from .runtime import app_dir, rel_path, resource_dir, setup_output
 
 
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".avi", ".webm", ".fcap")      # .fcap = live capture by the overlay
@@ -49,7 +49,7 @@ def main(argv=None):
     ap.add_argument("--list-tracks", action="store_true")
     ap.add_argument("--instrument", help=".mid/.chart: point values of this instrument from config.json (e.g. Lead); "
                                          "a video reads it from the HUD")
-    ap.add_argument("--overlay", metavar="JSON", help="also write notes + activation windows for overlay.ps1")
+    ap.add_argument("--overlay", metavar="JSON", help="also write notes + activation windows for FestivalOD.exe --json")
     ap.add_argument("--horizon", type=float, default=None,
                     help="limit how far ahead (beats) activation start candidates are searched")
     ap.add_argument("--safe", action="store_true",
@@ -71,7 +71,7 @@ def main(argv=None):
                    help="video_config.json (scan line, lanes, thresholds)")
     v.add_argument("--merge", nargs="*", default=[], metavar="FILE",
                    help="other recordings of the same song: a phrase broken in this one is taken from a recording "
-                        "where it is whole (the older overlay -Learn captures of the song are merged by themselves)")
+                        "where it is whole (the older overlay --learn captures of the song are merged by themselves)")
     v.add_argument("--debug", action="store_true",
                    help="also write debug files (events.csv, phrases.png) and let the overlay save its key log")
     a = ap.parse_args(argv)
@@ -96,12 +96,12 @@ def main(argv=None):
         print(f"With every press up to {a.robust_ms:g} ms off, at worst: {opt.worst_score(res, a.robust_ms / 1000):,.0f}")
     if a.overlay:
         write_overlay(a.overlay, chart, rules, res, a.horizon, safe=safe)
-        print(f"\nWrote {a.overlay} (for overlay.ps1)")
+        print(f"\nWrote {a.overlay} (show it with FestivalOD.exe --json FILE)")
     return 0
 
 
 def run_song(a):
-    """Screen recording -> songs/<name>/ with overlay.json and plan.txt (start it with overlay.cmd NAME);
+    """Screen recording -> songs/<name>/ with overlay.json and plan.txt (FestivalOD.exe shows it);
     --debug adds chart.mid, events.csv and phrases.png."""
     from .video.signals import VideoConfig
     from .video.extract import chart_of, read_take
@@ -134,7 +134,7 @@ def run_song(a):
     out = os.path.join(a.out_dir, name)
     os.makedirs(out, exist_ok=True)
     plan = os.path.join(out, "plan.txt")
-    # the earlier -Learn takes of this song: a phrase broken in this take may be whole in one of them
+    # the earlier --learn takes of this song: a phrase broken in this take may be whole in one of them
     folder = os.path.dirname(os.path.abspath(a.chart))
     merge = list(a.merge) + [os.path.join(folder, x) for x in listed_captures(plan) * learn
                              if x.lower() != video.lower() and os.path.isfile(os.path.join(folder, x))]
@@ -167,7 +167,7 @@ def run_song(a):
     k = lines.index("")
     summary = lines[:k]                                   # notes, phrases, scores (the activations are in the overlay)
     kinds = [x.kind for x in res_safe.activations]
-    summary.append(f"Safe plan (overlay -Safe):  {res_safe.optimal_score:,.0f}  "
+    summary.append(f"Safe plan (overlay --safe):  {res_safe.optimal_score:,.0f}  "
                    f"({res_safe.optimal_score - res.optimal_score:+,.0f} vs optimal; {kinds.count('hold')} during a "
                    f"hold, {kinds.count('pause')} after a pause of {a.safe_pause:g} s+"
                    + (f", {kinds.count('full')} with a full bar anywhere" if "full" in kinds else "") + ")")
@@ -257,16 +257,8 @@ def run_song(a):
         print("Debug: rendering phrases.png ...")
         n = phrase_image(a.chart, cfg, extracted, events, os.path.join(out, "phrases.png"))
         print(f"Debug: wrote chart.mid, events.csv and phrases.png ({n} phrases)")
-    extra = " -Log" if a.debug else ""
     print(f"\nSaved to {rel_path(out)}/ (overlay.json, overlay_safe.json, overlay_robust.json, plan.txt)")
-    if FROZEN:
-        print("FestivalOD.exe recognises the song when it starts and shows its plan.")
-    else:
-        print("Start the overlay (robust plan; add -Best or -Safe for those plans):")
-        if sys.platform != "win32":
-            print(f"  WSL:      sh {rel_path(os.path.join(app_dir(), 'source', 'overlay.sh'))} {name}{extra}")
-        print(f"  Windows:  source\\overlay.cmd {name}{extra}   (no name, or FestivalOD.exe = automatic mode)")
-        print("  Options can be appended, e.g. -NoSound, -CountEvery 3, -OdKey LShiftKey")
+    print("FestivalOD.exe recognises the song when it starts and shows its plan.")
     print_result(folder=name, title=title, status=status, notes=n_notes, phrases=len(chart.phrases),
                  message="; ".join(why_not) or ("the note count was not checked (no results screen)"
                                                 if status == "unchecked" else ""))
@@ -334,7 +326,7 @@ def plan_missing(out):
 
 
 def listed_captures(plan):
-    """Names of the overlay -Learn captures listed in a song's plan.txt."""
+    """Names of the overlay --learn captures listed in a song's plan.txt."""
     if os.path.isfile(plan):
         with open(plan, encoding="utf-8") as f:
             for line in f:
@@ -344,8 +336,8 @@ def listed_captures(plan):
 
 
 def tidy_captures(a, plan, good):
-    """The overlay -Learn captures (.fcap, ~40-50 MB each) behind a song folder, listed in its plan.txt. After a good
-    analysis of a -Learn capture (see replaces_captures) the
+    """The overlay --learn captures (.fcap, ~40-50 MB each) behind a song folder, listed in its plan.txt. After a good
+    analysis of a --learn capture (see replaces_captures) the
     older ones of this song are deleted; otherwise they are kept (an earlier take may be the better one, or holds a
     phrase this one broke). -> (line for plan.txt or None, message or None)"""
     from .video.source import FCAP_EXT, open_source
@@ -388,10 +380,10 @@ def measure_travel(a, cfg, events, min_presses=30):
     if off is None or n < min_presses:
         return f"Key presses: only {n} matched the notes, the note travel for the screen sync is not measured."
     if src.header.get("mode") != "learn":
-        # a run with a plan (overlay -Log) follows the overlay's cues; captures before v0.6's shared clock even had
-        # the keys on another clock. Only a -Learn take sets the travel every song uses.
+        # a run with a plan (overlay --log) follows the overlay's cues; captures before v0.6's shared clock even had
+        # the keys on another clock. Only a --learn take sets the travel every song uses.
         return (f"Key presses: {n} matched; a note is pressed {off * 1000:.0f} ms after it crosses the scan row "
-                f"(not saved: only an overlay -Learn capture sets the note travel)")
+                f"(not saved: only an overlay --learn capture sets the note travel)")
     path = os.path.join(a.out_dir, "settings.json")
     try:
         with open(path, encoding="utf-8") as f:

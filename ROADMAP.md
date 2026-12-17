@@ -70,7 +70,7 @@ Every version can be released on its own and verified with one or two runs in th
   A zip to unpack anywhere and double-click
 - *(done)* The C# of `overlay.ps1` moved into `source\app\*.cs`, the PowerShell parts are ported (Windows OCR called from
   C#); the test switches are on the exe's command line (`--replay`, `--fast`, `--keep` ...)
-- After the test in game: `overlay.ps1` and `overlay.sh` go away, `overlay.cmd` only starts the exe
+- *(done, after the release)* `overlay.ps1` and `overlay.sh` are gone, `overlay.cmd` only starts the exe
 - *(done)* **Main window** for everyday use (closing it hides it to the tray; F8/F10 as before): what is going on, the songs
   with their scores, learn again, delete, the settings; everything detailed stays in the terminal and in `plan.txt`
 - The small overlay window while playing stays as it is

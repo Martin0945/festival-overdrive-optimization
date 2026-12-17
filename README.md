@@ -25,7 +25,7 @@ Built as a fun side project using Claude Code.
 | `songs\` | the learned songs (not in git) |
 | `recordings\` | your videos and the recordings of the screen (not in git) |
 | `logs\` | what the program did, only with *Log mode* on (not in git) |
-| `source\` | `app\` = the window and the overlay (C#), `festival_od\` = the analysis (Python), `build.cmd`, the older scripts |
+| `source\` | `app\` = the window and the overlay (C#), `festival_od\` = the analysis (Python), `build.cmd`, `overlay.cmd` (starts the program from a terminal) |
 
 ## Requirements
 Windows 10 2004 or newer; the game in *Windowed Fullscreen* mode at 1920×1080. The packed application needs nothing else.
@@ -47,13 +47,8 @@ PyInstaller (`py -3 -m pip install -r source\requirements.txt pyinstaller`). Res
 `build.cmd --no-analyze` builds only the exe; it then runs the analysis with a Windows Python or WSL that has OpenCV.
 With options the exe is a command-line program: `FestivalOD.exe --help`.
 
-## From the source, without the application
-The older scripts in `source\` (`overlay.cmd`, `overlay.sh`) do the same without the main window; run the commands below there. They need Windows PowerShell 5.1
-(ships with Windows) and Python 3.8+ in WSL with `pip install -r requirements.txt`. The options are the same, written
-`-NoSound` there and `--no-sound` with the exe.
-
 ## Just play (automatic mode)
-`.\overlay.cmd` (or `sh overlay.sh`, or a double click on `overlay.cmd`) opens one window that stays up while you play:
+Start `FestivalOD.exe`; a small window stays up while you play (options such as `--log` start it without the main window):
 - **A song it does not know is learned.** Play it without Overdrive, complete every phrase, do not pause, and open
   STATS on the results screen. The overlay records a few strips of the screen (40–80 MB, `recordings/live_*.fcap`) and
   analyses them in the background while you go on playing; the window shows the result.
@@ -66,15 +61,16 @@ The older scripts in `source\` (`overlay.cmd`, `overlay.sh`) do the same without
   plan counts on); press F8 during the song to learn it again instead (the window counts down to the phrases that
   were lost). The takes are merged – every phrase comes from a take in which you completed it. A worse take never
   replaces a better plan.
-- F8 = learn this song again (before a song: the next one), F10 = close. The advice follows the robust plan; `-Best` / `-Safe` choose another,
-  `-Log` keeps the key log and the screen strips of songs played with advice.
+- F8 = learn this song again (before a song: the next one), F10 = close. The advice follows the robust plan; `--best` / `--safe` choose another,
+  `--log` keeps the key log and the screen strips of songs played with advice.
 
 ## A new song from a video, or one song by name
 1. Record a run of the song (1920×1080, 60 fps, solo, **do not activate Overdrive**). Complete every phrase and
    do not pause (the song keeps running under the pause menu). No trimming needed: the lobby, breaks and the
    results screen are recognised and left out. If a phrase was not completed (the Overdrive bar did not grow),
    the program says so – record the song again.
-2. Run everything with one command (in the folder `source`):
+2. Add the video in the settings of the application, or run the same from the source (folder `source`, Python 3.8+ in Windows
+   or WSL with `pip install -r requirements.txt`):
    ```bash
    python3 -m festival_od ../recordings/recording.mp4
    ```
@@ -88,33 +84,30 @@ The older scripts in `source\` (`overlay.cmd`, `overlay.sh`) do the same without
    tempo), `--name`, `--debug`, `--safe-pause 1` (gap that counts as a pause for the safe plan, default 0.5 s),
    `--merge ../recordings/other.mp4 ...` (other recordings of the same song: a phrase broken here is taken from one of them).
 
-   **Without a video, one take by hand:** `.\overlay.cmd -Learn` (or `sh overlay.sh -Learn`), start the song, press F8
+   **Without a video, one take by hand:** `FestivalOD.exe --learn`, start the song, press F8
    in the lobby or during the countdown, play it as for a recording, open STATS on the results screen, then F10.
    The overlay records only a few strips of the screen (about 40 MB, `recordings/live_*.fcap`) and runs step 2 on them
    (the automatic mode above does the same without F8 and F10).
    Your key presses also measure how long a note takes to the hit line, for the screen sync (`songs/settings.json`).
    Learning a song again keeps the older takes until a new one passes the checks (note count matches the results
    screen, no warning); then the older takes of that song are deleted.
-   `.\overlay.cmd -CaptureTest` records 30 s and prints the capture rate (run it while the game is on screen).
-3. Start the overlay with the shared launcher and the song name (the exact command is printed at the end of step 2):
-   ```bash
-   sh overlay.sh beanie_tap_vocals   # from WSL
-   ```
-   or `.\overlay.cmd beanie_tap_vocals` in Windows. Without a name the automatic mode starts (with `-NoCapture`, or
+   `FestivalOD.exe --capture-test` records 30 s and prints the capture rate (run it while the game is on screen).
+3. The automatic mode knows the song now. To run the plan of one song only, give its folder name:
+   `FestivalOD.exe beanie_tap_vocals`. Without a name the automatic mode starts (with `--no-capture`, or
    when the screen cannot be captured, the newest song is used); an unknown name lists the available songs. F8 = get ready (before the song), F10 = close. The overlay syncs to
-   the notes it sees on the screen (with `-NoCapture`, or when the screen cannot be read, to your key presses on
+   the notes it sees on the screen (with `--no-capture`, or when the screen cannot be read, to your key presses on
    D F J K L). By default it follows the **robust plan**: it still works when
-   your Overdrive press is up to 50 ms early or late (`--robust-ms` when analysing). `-Best` uses the plan with the
-   highest score, which may lose a note at the end of a window when a press is off. `-Safe` uses the **safe plan**: Overdrive is activated only while you hold a long
+   your Overdrive press is up to 50 ms early or late (`--robust-ms` when analysing). `--best` uses the plan with the
+   highest score, which may lose a note at the end of a window when a press is off. `--safe` uses the **safe plan**: Overdrive is activated only while you hold a long
    note or on the first note after a pause between notes, never in the middle of a fast passage (unless the bar is
    full and the next phrase would be wasted before a calm moment comes). It usually scores
-   a little less; plan.txt shows how much. Other options: `-NoSound`, `-CountEvery 3`, `-CountClicks`, `-WarnS`,
-   `-AudioLeadMs`, `-Volume`, `-OdKey LShiftKey`, `-X`/`-Y`, `-Log` (also keeps the screen strips in `recordings/`).
+   a little less; plan.txt shows how much. Other options: `--no-sound`, `--count-every 3`, `--count-clicks`, `--warn-s`,
+   `--audio-lead-ms`, `--volume`, `--od-key LShiftKey`, `--x`/`--y`, `--log` (also keeps the screen strips in `recordings/`).
    After F10 the console shows whether every Overdrive activation of the last try was pressed on time.
 
 **Debug files** are written only with `--debug`: `events.csv` (every detected note) and `phrases.png` (a "time image"
 of every phrase – count the white notes between the red lines and compare with the game). The overlay saves
-`overlay_log_*.csv` (key press times) into the song folder only when started with `-Log`.
+`overlay_log_*.csv` (key press times) into the song folder only when started with `--log`.
 
 ## Rules and accuracy
 The game rules live in `source/festival_od/config.json`. `CLAUDE.md` lists which values were measured in game and how.

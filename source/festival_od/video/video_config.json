@@ -74,7 +74,7 @@
   ],
   "_travel_s": "scan row -> hit line (s), for the overlay's screen sync; ~0.40 from the rings in 4 videos (+-20 ms), a live capture with key presses measures it better (songs/settings.json)",
   "travel_s": 0.4,
-  "_capture_regions": "live capture strips (overlay -Learn; tofcap.py makes the same from a video): scan row + debug margin, hit-line rings, Overdrive bar, pause menu bar + tab, HUD artist/title (5 fps for the first 80 s of the highway: a scrolling title is stitched), HUD instrument, results STATS panel; rows y0, y0+step, ... < y1; fps 0 = every frame; when: always / highway (rings visible) / after_song (highway seen, then gone 3 s)",
+  "_capture_regions": "live capture strips (overlay --learn; tofcap.py makes the same from a video): scan row + debug margin, hit-line rings, Overdrive bar, pause menu bar + tab, HUD artist/title (5 fps for the first 80 s of the highway: a scrolling title is stitched), HUD instrument, results STATS panel; rows y0, y0+step, ... < y1; fps 0 = every frame; when: always / highway (rings visible) / after_song (highway seen, then gone 3 s)",
   "capture_regions": [
     {"id": 0, "name": "scan", "y0": 639, "y1": 642, "x0": 686, "x1": 1243, "step": 1, "fps": 0, "when": "always"},
     {"id": 2, "name": "rings", "y0": 860, "y1": 880, "x0": 660, "x1": 1295, "step": 4, "fps": 10, "when": "always"},
