@@ -6,11 +6,10 @@ import sys
 from .model import Rules
 from .parsers import load_chart, list_midi_tracks
 from .optimizer import Optimizer, safe_spots
+from .runtime import FROZEN, app_dir, rel_path, resource_dir, setup_output
 
 
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".avi", ".webm", ".fcap")      # .fcap = live capture by the overlay
-PKG_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(PKG_DIR)
 
 
 def fmt_time(sec):
@@ -46,7 +45,7 @@ def main(argv=None):
     ap.add_argument("chart", help="screen recording (.mp4/.mkv/.mov), or a .mid / .chart file")
     ap.add_argument("--track", help="MIDI track name (see --list-tracks)")
     ap.add_argument("--difficulty", default="expert", choices=["easy", "medium", "hard", "expert"])
-    ap.add_argument("--rules", default=os.path.join(os.path.dirname(__file__), "config.json"))
+    ap.add_argument("--rules", default=os.path.join(resource_dir(), "config.json"))
     ap.add_argument("--list-tracks", action="store_true")
     ap.add_argument("--instrument", help=".mid/.chart: point values of this instrument from config.json (e.g. Lead); "
                                          "a video reads it from the HUD")
@@ -64,11 +63,11 @@ def main(argv=None):
                     help="how far an Overdrive press may be off, either way, for the robust plan (default 50)")
     v = ap.add_argument_group("screen recording input")
     v.add_argument("--name", help="song folder name (default: the video file name)")
-    v.add_argument("--out-dir", default=os.path.join(REPO_DIR, "songs"), help="where song folders are created")
+    v.add_argument("--out-dir", default=os.path.join(app_dir(), "songs"), help="where song folders are created")
     v.add_argument("--bpm", default="auto", help="constant tempo, or 'auto' = from the beat lines (default)")
     v.add_argument("--tempo-map", help='JSON file: [[time_s_in_video, bpm], ...]')
     v.add_argument("--timesig", default="4/4", help="time signature, only affects measure numbers (default 4/4)")
-    v.add_argument("--config", default=os.path.join(PKG_DIR, "video", "video_config.json"),
+    v.add_argument("--config", default=os.path.join(resource_dir(), "video", "video_config.json"),
                    help="video_config.json (scan line, lanes, thresholds)")
     v.add_argument("--merge", nargs="*", default=[], metavar="FILE",
                    help="other recordings of the same song: a phrase broken in this one is taken from a recording "
@@ -102,7 +101,7 @@ def main(argv=None):
 
 
 def run_song(a):
-    """Screen recording -> songs/<name>/ with overlay.json and plan.txt (start it with overlay.sh NAME);
+    """Screen recording -> songs/<name>/ with overlay.json and plan.txt (start it with overlay.cmd NAME);
     --debug adds chart.mid, events.csv and phrases.png."""
     from .video.signals import VideoConfig
     from .video.extract import chart_of, read_take
@@ -138,7 +137,7 @@ def run_song(a):
     # the earlier -Learn takes of this song: a phrase broken in this take may be whole in one of them
     folder = os.path.dirname(os.path.abspath(a.chart))
     merge = list(a.merge) + [os.path.join(folder, x) for x in listed_captures(plan) * learn
-                             if x != video and os.path.isfile(os.path.join(folder, x))]
+                             if x.lower() != video.lower() and os.path.isfile(os.path.join(folder, x))]
     try:
         chart = chart_of(take, cfg, a.bpm, a.tempo_map, (num, den), merge=merge)
     except ValueError as err:
@@ -224,7 +223,7 @@ def run_song(a):
     if fcap and keeps_plan(was, was_missing, status, missing):
         # a live capture never spoils a better plan (a missed phrase, a run played with Overdrive, no results screen)
         print("\n" + "\n".join(summary + [""] * bool(warnings) + warnings))
-        print(f"\nThe plan in {os.path.relpath(out)}/ is kept: it is '{was}', this take is "
+        print(f"\nThe plan in {rel_path(out)}/ is kept: it is '{was}', this take is "
               + (f"{missing} notes short." if status == was else f"only '{status}'."))
         with open(plan, encoding="utf-8") as f:
             kept = [x.rstrip("\n") for x in f if not x.startswith(CAPTURES)]
@@ -259,11 +258,15 @@ def run_song(a):
         n = phrase_image(a.chart, cfg, extracted, events, os.path.join(out, "phrases.png"))
         print(f"Debug: wrote chart.mid, events.csv and phrases.png ({n} phrases)")
     extra = " -Log" if a.debug else ""
-    print(f"\nSaved to {os.path.relpath(out)}/ (overlay.json, overlay_safe.json, overlay_robust.json, plan.txt)")
-    print("Start the overlay (robust plan; add -Best or -Safe for those plans):")
-    print(f"  WSL:      sh {os.path.relpath(os.path.join(REPO_DIR, 'overlay.sh'))} {name}{extra}")
-    print(f"  Windows:  .\\overlay.cmd {name}{extra}   (no name or a double click = automatic mode)")
-    print("  Options can be appended, e.g. -NoSound, -CountEvery 3, -OdKey LShiftKey")
+    print(f"\nSaved to {rel_path(out)}/ (overlay.json, overlay_safe.json, overlay_robust.json, plan.txt)")
+    if FROZEN:
+        print("FestivalOD.exe recognises the song when it starts and shows its plan.")
+    else:
+        print("Start the overlay (robust plan; add -Best or -Safe for those plans):")
+        if sys.platform != "win32":
+            print(f"  WSL:      sh {rel_path(os.path.join(app_dir(), 'source', 'overlay.sh'))} {name}{extra}")
+        print(f"  Windows:  source\\overlay.cmd {name}{extra}   (no name, or FestivalOD.exe = automatic mode)")
+        print("  Options can be appended, e.g. -NoSound, -CountEvery 3, -OdKey LShiftKey")
     print_result(folder=name, title=title, status=status, notes=n_notes, phrases=len(chart.phrases),
                  message="; ".join(why_not) or ("the note count was not checked (no results screen)"
                                                 if status == "unchecked" else ""))
@@ -349,14 +352,19 @@ def tidy_captures(a, plan, good):
     old = listed_captures(plan)
     me = os.path.basename(a.chart)
     learn = a.chart.lower().endswith(FCAP_EXT) and open_source(a.chart).header.get("mode") == "learn"
-    keep, msg = [x for x in old if x != me], None
+    keep, msg = [x for x in old if x.lower() != me.lower()], None     # Windows: typed in another case = the same file
     if learn and keep:
         if good:
             folder = os.path.dirname(os.path.abspath(a.chart))
-            gone = [x for x in keep if x.lower().endswith(FCAP_EXT) and os.path.isfile(os.path.join(folder, x))]
-            for x in gone:
-                os.remove(os.path.join(folder, x))
-            keep = []
+            gone, held = [], []
+            for x in keep:
+                if x.lower().endswith(FCAP_EXT) and os.path.isfile(os.path.join(folder, x)):
+                    try:
+                        os.remove(os.path.join(folder, x))
+                        gone.append(x)
+                    except OSError:                     # Windows: open in another program; the next good take tries again
+                        held.append(x)
+            keep = held
             if gone:
                 msg = f"Deleted the older captures of this song: {', '.join(gone)}"
         else:
@@ -395,7 +403,7 @@ def measure_travel(a, cfg, events, min_presses=30):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(settings, f, indent=2)
     return (f"Key presses: {n} matched; a note is pressed {off * 1000:.0f} ms after it crosses the scan row "
-            f"(was {old * 1000:.0f} ms) - saved for the screen sync in {os.path.relpath(path)}")
+            f"(was {old * 1000:.0f} ms) - saved for the screen sync in {rel_path(path)}")
 
 
 def write_overlay(path, chart, rules, res, horizon=None, info=None, safe=None):
@@ -445,4 +453,5 @@ def write_overlay(path, chart, rules, res, horizon=None, info=None, safe=None):
 
 
 if __name__ == "__main__":
+    setup_output()
     sys.exit(main())

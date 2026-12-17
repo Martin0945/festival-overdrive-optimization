@@ -65,25 +65,19 @@ Every version can be released on its own and verified with one or two runs in th
 - *(done)* In game: a phrase lost in one take, completed in the next → merged (Bling-Bang-Bang-Born)
 
 ## v0.8.0-beta – a Windows application
-- **Windows only, no WSL, no terminal:** `FestivalOD.exe` (C# WinForms, built with the compiler that comes with
+- *(done)* **Windows only, no WSL, no terminal:** `FestivalOD.exe` (C# WinForms, built with the compiler that comes with
   Windows); the song analysis packed next to it (`analyze\festival_od.exe`, Python + OpenCV via PyInstaller).
   A zip to unpack anywhere and double-click
-- The C# of `overlay.ps1` moves into `app\*.cs`, the PowerShell parts are ported (Windows OCR called from C#);
-  the test switches stay on the exe's command line (`--replay`, `--fast`, `--keep` ...), `overlay.ps1` and
-  `overlay.sh` go away, `overlay.cmd` only starts the exe
-- **Main window** (closing it hides it to the tray; F8/F10 as before): state of the automatic mode, analysis in
-  progress, plan variant (best / safe / robust)
-  - **Songs:** every learned song with instrument, plan status and reason, notes, phrases, the three scores;
-    learn again next time, open the folder, delete (Recycle Bin), add a video or a `.mid`
-  - **Plan detail:** activations (time, note, during a hold / after a pause, window end), phrases with the lost
-    ones marked, warnings, `plan.txt`
-  - **Settings** saved next to the exe instead of command-line switches: keys, plan variant, sounds and count-in,
-    small window, keep logs, overlay position, folders
-  - **Log:** the analysis output and the overlay messages
+- *(done)* The C# of `overlay.ps1` moved into `source\app\*.cs`, the PowerShell parts are ported (Windows OCR called from
+  C#); the test switches are on the exe's command line (`--replay`, `--fast`, `--keep` ...)
+- After the test in game: `overlay.ps1` and `overlay.sh` go away, `overlay.cmd` only starts the exe
+- *(done)* **Main window** for everyday use (closing it hides it to the tray; F8/F10 as before): what is going on, the songs
+  with their scores, learn again, delete, the settings; everything detailed stays in the terminal and in `plan.txt`
 - The small overlay window while playing stays as it is
-- **Verify:** the analysis on Windows gives the same charts and scores as in WSL (four recordings with a results
+- *(done)* The analysis on Windows gives the same charts and scores as in WSL (four recordings with a results
   screen + two live captures); the replay tests give the same output from the exe as from `overlay.ps1`; the
-  packed folder works outside the repo without WSL; in game: a new song and a known one from a double-click
+  packed folder works outside the repo without WSL
+- **Verify in game:** a new song and a known one from a double-click, a key changed in the settings
 
 ## v0.9.0-beta – target note marked on the highway
 - Transparent full-screen window: a ring follows the target note from the top of the highway to the hit line

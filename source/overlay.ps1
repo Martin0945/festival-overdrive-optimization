@@ -29,7 +29,7 @@ Options:   -OdKey Space  -Lanes "D,F,J,K,L"  -X/-Y window position (-1 = default
            -CaptureTest record for -Seconds (default 30) and print the capture rate (run it in the game)
            -NoCapture   do not read the screen (sync from key presses only)
            -Log         keep the key log (overlay_log_*.csv in the song folder) and the screen strips
-                        (data\live_*.fcap) of songs played with advice; takes of learned songs are always kept
+                        (recordings\live_*.fcap) of songs played with advice; takes of learned songs are always kept
            -Replay FILE test without the game: a capture file plays the screen for the automatic mode (nothing is
                         kept or analysed); -ReplayFast = no window, as fast as the file reads; -ReplayFrom S;
                         -NoOcr = songs are recognised by their notes only; -SongsDir DIR = the song folders;
@@ -43,7 +43,7 @@ Keys (work while the game has focus):
 Sync: from the screen - the notes crossing the scan row (1920x1080) set the clock; without screen capture the first
 press of D/F/J/K/L after F8 is the first note and later presses fine-tune the clock. The game must run in Windowed
 Fullscreen (not exclusive fullscreen). After the song the overlay shows a summary. With -Log it also saves
-overlay_log_*.csv (key press times) next to the JSON file and the screen strips in data/live_*.fcap.
+overlay_log_*.csv (key press times) next to the JSON file and the screen strips in recordings/live_*.fcap.
 #>
 param(
     [string]$Song = "",
@@ -75,7 +75,7 @@ param(
     [double]$ReplayFrom = 0,       # ... from this many seconds into the file
     [switch]$NoOcr,                # test: do not read the HUD text (songs are recognised from their notes only)
     [switch]$ReplayKeep,           # test: the takes of a -Replay are kept and analysed like real ones (with -TakesDir / -SongsDir)
-    [string]$TakesDir = "",        # the folder for the takes (default: data\ next to this script)
+    [string]$TakesDir = "",        # the folder for the takes (default: recordings\ of the project)
     [string]$SongsDir = ""         # the folder with the song folders (default: songs\ next to this script)
 )
 
@@ -245,6 +245,14 @@ public class SongMatch
         for (int i = 0; i <= 3; i++)
             for (int j = 0; j <= 3 && i + j <= 4; j++)
                 if (title.Contains(read.Substring(i, read.Length - i - j))) return true;
+        return false;
+    }
+
+    // two readings of the same text? A run of 4 characters in common (a title scrolls and is misread at its ends)
+    public static bool Alike(string a, string b)
+    {
+        int n = Math.Min(4, Math.Min(a.Length, b.Length)); if (n < 3) return false;
+        for (int i = 0; i + n <= b.Length; i++) if (a.Contains(b.Substring(i, n))) return true;
         return false;
     }
 
@@ -716,6 +724,7 @@ public class OdOverlay : Form
     readonly List<KeyValuePair<double, int>> earlyKeys = new List<KeyValuePair<double, int>>();  // key presses before that
     SongMatch match; bool byText, forceLearn, fixedLearn, afterLearn;
     double songT, endT, ocrT, screenT; int takeNotes, statsHits; string note = "", lastResult = "", hudRead = "";
+    readonly HashSet<string> hudTexts = new HashSet<string>(); double roadT; int otherText;      // EndCheck: the artist and title read, the highway last seen
 
     static void Say(double t, string msg)
     {
@@ -744,7 +753,7 @@ public class OdOverlay : Form
             state = forceLearn ? Learning : Listening; fixedLearn = forceLearn; forceLearn = false;
             armed = false; plan = null; byText = false; note = fixedLearn ? "learning it again (F8)" : "";
             early.Clear(); earlyKeys.Clear(); match = new SongMatch(Songs);
-            songT = t; ocrT = -1e9; endT = double.NaN; takeNotes = 0; statsHits = 0; hudRead = "";
+            songT = t; ocrT = -1e9; endT = double.NaN; takeNotes = 0; statsHits = 0; hudRead = ""; hudTexts.Clear(); roadT = t; otherText = 0;
         }
         Say(t, "Song started" + (fixedLearn ? ": learning it again (F8)" : ""));
     }
@@ -796,20 +805,54 @@ public class OdOverlay : Form
         return job;
     }
 
+    // Is the song over although something white is still where its title was? (The stage after a song can be bright:
+    // Alien Boy, 2026-12-17: the song never ended and the next one was played as its rest.) Without the highway:
+    // the plan's last note is played, or five readings in a row show neither the artist nor the title, or 60 s are gone.
+    OcrJob EndCheck(double t)     // inside lk
+    {
+        if (state < Listening || state > Learning || Cap.SongOver) return null;
+        if (Cap.Rings >= Cap.MinRings || Cap.Paused) { roadT = t; otherText = 0; return null; }
+        if (t - roadT < Recorder.NoHighwayS) return null;
+        bool synced = state == Advice && plan != null && locked && !double.IsNaN(t0);
+        if (synced ? t - t0 - corr > nt[nt.Length - 1] + 2 : t - roadT >= 60) { Cap.SongOver = true; return null; }
+        if (synced || !OcrOn || !Cap.HasHudText || hudTexts.Count == 0 || t - ocrT < 1.0) return null;
+        ocrT = t; return HudJob(t, OnEndRead);
+    }
+
+    void OnEndRead(OcrJob job)    // OCR thread
+    {
+        if (job.Texts.Length < 2) return;
+        lock (lk)
+        {
+            if (state < Listening || state > Learning || job.T < songT) return;
+            string a = SongMatch.Slug(job.Texts[0]), b = SongMatch.Slug(job.Texts[1]); bool same = false;
+            foreach (var x in hudTexts) same |= SongMatch.Alike(x, a) || SongMatch.Alike(x, b);
+            if (same) otherText = 0; else if (++otherText >= 5) Cap.SongOver = true;
+        }
+    }
+
+    // artist (rows y 700-728) and title (728-762) as black on white, the instrument in its colours
+    OcrJob HudJob(double t, Action<OcrJob> then)
+    {
+        var job = new OcrJob { T = t, Then = then };
+        var r = Cap.HudTextRegion; int split = r != null ? Math.Max(1, Math.Min(r.Rows - 1, 728 - r.Y0)) : 0;
+        Strip(Cap.HudText, r, 0, split, 3, true, 90, 20, job);
+        Strip(Cap.HudText, r, split, 9999, 3, true, 90, 20, job);
+        Strip(Cap.HudInstrument, Cap.HudInstrumentRegion, 0, 9999, 2, false, 40, 20, job);
+        return job.Images.Count < 3 ? null : job;
+    }
+
+    bool Naming { get { return state == Listening || (state == Learning && plan == null && !fixedLearn); } }
+
     void OnTick(double t)         // capture thread, ~5 times a second
     {
         OcrJob job = null; bool close = false;
         lock (lk)
         {
-            bool naming = state == Listening || (state == Learning && plan == null && !fixedLearn);
-            if (naming && OcrOn && Cap.HasHudText && t - ocrT >= 1.0 && t - songT < 40)
-            {   // artist (rows y 700-728) and title (728-762) as black on white, the instrument in its colours
-                ocrT = t; job = new OcrJob { T = t, Then = OnHudRead };
-                var r = Cap.HudTextRegion; int split = r != null ? Math.Max(1, Math.Min(r.Rows - 1, 728 - r.Y0)) : 0;
-                Strip(Cap.HudText, r, 0, split, 3, true, 90, 20, job);
-                Strip(Cap.HudText, r, split, 9999, 3, true, 90, 20, job);
-                Strip(Cap.HudInstrument, Cap.HudInstrumentRegion, 0, 9999, 2, false, 40, 20, job);
-                if (job.Images.Count < 3) job = null;
+            job = EndCheck(t);
+            if (job == null && (Naming || state == Learning && hudTexts.Count < 6) && Cap.Rings >= Cap.MinRings && OcrOn && Cap.HasHudText && t - ocrT >= 1.0 && t - songT < 40)
+            {
+                ocrT = t; job = HudJob(t, OnHudRead);
             }
             else if (state == After)
             {
@@ -832,7 +875,9 @@ public class OdOverlay : Form
         if (job.Texts.Length < 3) return;
         lock (lk)
         {
-            if (!(state == Listening || (state == Learning && plan == null && !fixedLearn))) return;
+            if (state != Listening && state != Learning) return;
+            for (int i = 0; i < 2; i++) { string x = SongMatch.Slug(job.Texts[i]); if (x.Length >= 3) hudTexts.Add(x); }      // EndCheck
+            if (!Naming) return;
             hudRead = job.Texts[1].Trim();
             var p = match.Text(job.Texts[0], job.Texts[1], job.Texts[2]);
             if (Verbose) Say(job.T, "HUD: '" + job.Texts[0] + "' / '" + job.Texts[1] + "' / '" + job.Texts[2] + "'" + (p != null ? " -> " + p.Folder : ""));
@@ -1339,8 +1384,10 @@ public class CapTestForm : Form
 
 '@
 
-# one compilation with screencap.cs (screen capture): the using lines of both go first
-$src = (Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot "screencap.cs")) + "`n" + $cs
+$Project = Split-Path $PSScriptRoot            # the folder with songs\ and recordings\
+
+# one compilation with app\ScreenCap.cs (screen capture): the using lines of both go first
+$src = (Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot "app\ScreenCap.cs")) + "`n" + $cs
 $usings = [regex]::Matches($src, '(?m)^using [\w.]+;') | ForEach-Object { $_.Value } | Sort-Object -Unique
 Add-Type -TypeDefinition (($usings -join "`n") + "`n" + ($src -replace '(?m)^using [\w.]+;[ \t]*\r?$', '')) `
     -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Core, System.Web.Extensions
@@ -1404,13 +1451,13 @@ function Add-LiveOnsets($rec) {
 # scan row -> hit line (s): measured from a -Learn take's key presses (songs\settings.json), else the config's guess
 function Get-Travel {
     $travel = $vcfg.travel_s
-    $settings = Join-Path $PSScriptRoot "songs\settings.json"
+    $settings = Join-Path $Project "songs\settings.json"
     if (Test-Path $settings) { $st = Get-Content -Raw $settings | ConvertFrom-Json; if ($st.travel_s) { $travel = $st.travel_s } }
     $travel
 }
 
 function New-CapturePath([string]$prefix) {
-    $dir = Join-Path $PSScriptRoot "data"
+    $dir = Join-Path $Project "recordings"
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory $dir | Out-Null }
     Join-Path $dir ("{0}_{1}.fcap" -f $prefix, (Get-Date -Format "yyyyMMdd_HHmmss"))
 }
@@ -1515,7 +1562,7 @@ if ($Learn) {
     [System.Windows.Forms.Application]::Run((New-Object LearnForm($clock, $X, $Y)))
     $files = @([LearnForm]::Files | Where-Object { Test-Path $_ })
     if (-not $files) { Write-Host "Nothing was recorded (F8 starts a take)."; exit 0 }
-    if ($files.Count -gt 1) { Write-Host ("{0} takes recorded; analysing the last one (the others stay in data\)." -f $files.Count) }
+    if ($files.Count -gt 1) { Write-Host ("{0} takes recorded; analysing the last one (the others stay in recordings\)." -f $files.Count) }
     Invoke-Analysis $files[-1]
     exit 0
 }
@@ -1529,7 +1576,7 @@ if ($ReplayLog -and -not $chosen -and -not $Json) {      # the plan the log was 
     $variant = if ($m) { $m.Matches[0].Groups[1].Value } else { "" }
     if (-not $m) { Write-Host "The log does not say which plan was played - assuming the best one (-Robust / -Safe = those)." }
 }
-$songsDir = if ($SongsDir) { (Resolve-Path $SongsDir).Path } else { Join-Path $PSScriptRoot "songs" }
+$songsDir = if ($SongsDir) { (Resolve-Path $SongsDir).Path } else { Join-Path $Project "songs" }
 
 # ---------------------------------------------------------------- automatic mode (v0.7): no song named
 # The overlay runs all the time: a song it knows gets advice, any other song is learned (recorded, then analysed in
@@ -1552,7 +1599,7 @@ if (-not $Song -and -not $Json -and -not $ReplayLog -and $DemoAt -lt 0 -and -not
         Add-LiveOnsets $rec
         [OdOverlay]::TravelS = [double]$travel
         Set-OverlayOptions
-        $dataDir = if ($TakesDir) { (Resolve-Path $TakesDir).Path } else { Join-Path $PSScriptRoot "data" }
+        $dataDir = if ($TakesDir) { (Resolve-Path $TakesDir).Path } else { Join-Path $Project "recordings" }
         if (-not (Test-Path $dataDir)) { New-Item -ItemType Directory $dataDir | Out-Null }
         [OdOverlay]::SongsDir = $songsDir; [OdOverlay]::DataDir = $dataDir; [OdOverlay]::Variant = $variant
         [Analyses]::Root = $PSScriptRoot; [Analyses]::OutDir = $songsDir
@@ -1624,7 +1671,7 @@ if ($ReplayLog) {
     $rep = [OdOverlay]::ReplayReport($plan, [string[]]@($rows | ForEach-Object { $_[0] }), [string[]]@($rows | ForEach-Object { $_[1] }))
 } else {
     # screen sync: the scan row (+ the rings: notes count only while the highway is on screen). With -Log every strip
-    # is kept in data\live_*.fcap; otherwise the strips go to a temporary file that is deleted.
+    # is kept in recordings\live_*.fcap; otherwise the strips go to a temporary file that is deleted.
     $rec = $null
     $travel = Get-Travel
     if (-not $NoCapture -and $DemoAt -lt 0 -and $travel) {

@@ -1,6 +1,7 @@
 import argparse
 import sys
 
+from ..runtime import setup_output
 from .signals import VideoConfig
 from .midiwriter import write_midi
 
@@ -106,4 +107,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    setup_output()
     sys.exit(main())

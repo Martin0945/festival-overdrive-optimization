@@ -4,11 +4,17 @@ Talk to the user in Czech, briefly and to the point. Do not guess game numbers o
 are kept apart below. Do not provide or look for ways to extract notes from encrypted game files. Charts come either
 from a `.mid`/`.chart` supplied by the user or from extraction of the user's own screen recording (module `video`).
 
+## Folders (since 2026-12-17)
+`FestivalOD\` = the built program (start `FestivalOD.exe`), `songs\` = plans, `recordings\` = videos and captures (was `data`),
+all three git-ignored; `source\` = all code: `app\` (C#), `festival_od\` (Python), `build.cmd`, `festival_od.spec`,
+`requirements.txt`, the old `overlay.*`; `source\build\` = temporary files and the zip. **Python commands run in `source\`**,
+paths below without a folder are relative to it.
+
 ## Goal and usage
 Find where to activate Overdrive for the highest score: video → chart → DP optimizer → overlay cues while playing.
-- `python3 -m festival_od data/SONG.mp4 [--timesig 3/4] [--name X] [--debug]` → `songs/TITLE_INSTRUMENT/`
+- `python3 -m festival_od ../recordings/SONG.mp4 [--timesig 3/4] [--name X] [--debug]` → `songs/TITLE_INSTRUMENT/`
   (overlay.json, plan.txt; `--debug` adds chart.mid, events.csv, phrases.png). With a `.mid`/`.chart` it only optimizes.
-  A live capture `data/live_*.fcap` (overlay `-Learn`, or a song learned in the automatic mode: both `mode: learn`)
+  A live capture `recordings/live_*.fcap` (overlay `-Learn`, or a song learned in the automatic mode: both `mode: learn`)
   is analysed the same way. plan.txt lists the song's learn captures (`Learn captures:`); a good take (no WARNING, no phrase from
   another take, exact note count or no more `missing` than the `ok` plan before it: `replaces_captures`) deletes the older ones
   (`tidy_captures`), a failed take keeps them. Plan-run (`-Log`) and `-CaptureTest` captures are never deleted.
@@ -39,11 +45,13 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   song has no robust plan), `-Best` / `-Safe` = those plans, `-Json FILE` = that file. F8 get
   ready, F10 close (report). A hold activation is cued at its target time ("press SPACE while holding ...");
   activating during a hold is the user's practice, its exact scoring (hold ticks after the press doubled) is assumed.
-- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (51 tests, all pass). The
+- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (58 tests, all pass, in WSL and with
+  the Windows Python). The
   overlay has no unit tests: replay a capture as the screen, `.\overlay.ps1 -Replay FILE.fcap -ReplayFast -NoSound`
   (prints song start / recognition / end; `-NoOcr` = notes only, `-SongsDir DIR` = other plans, without
   `-ReplayFast` in real time with the window, `-ReplayKeep -TakesDir DIR` = the take is kept and analysed).
-- Environment: Windows + WSL; OpenCV runs via `wsl -e python3` (`opencv-python-headless numpy`). Videos in `data/`,
+- Environment: Windows + WSL; OpenCV runs via `wsl -e python3` or the Windows Python 3.13 (`requirements.txt`; **OpenCV
+  must stay < 5**: 5.1 converts video frames to RGB differently, notes moved by up to 59 ms). Videos in `recordings/`,
   outputs in `songs/` – both git-ignored. Nothing is generated per song; debug files only behind `--debug`.
 
 ## Layout (`festival_od/`)
@@ -55,7 +63,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   `hud.py` + `ocr.ps1` (song name and results screen via Windows OCR), `capture.py`, `midiwriter.py`, `debug.py`,
   `calibrate.py`, `video_config.json`, `source.py` (image source: video or `.fcap`; `press_offset`), `tofcap.py`
   (video → `.fcap` with the live strips, to check the live pipeline without the game).
-- `screencap.cs` – live capture for the overlay (v0.6): DXGI Desktop Duplication (GDI BitBlt fallback, ~7 fps, only
+- `app/ScreenCap.cs` – live capture for the overlay (v0.6): DXGI Desktop Duplication (GDI BitBlt fallback, ~7 fps, only
   for emergencies), `Recorder` (strips → gzip `.fcap`, keys too; one file per take, the capture thread runs on between
   takes), `LiveOnsets` (notes on the scan row for the sync), `SongWatch` (song start / end), `HudLook` (white-text
   share, pause menu, OCR images), `FcapReplay` (a `.fcap` as the screen, for tests).
@@ -64,6 +72,34 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   C# classes: `SongPlan` (one overlay JSON), `SongMatch` (recognition), `Analyses` (background `wsl python3 -m
   festival_od`), `OdOverlay` (window, sync, automatic mode), `LearnForm`, `CapTestForm`. `overlay.cmd` and
   `overlay.ps1` have CRLF line ends: edit them with the Edit tool, `sed -i` in Git Bash turns them into LF.
+
+## Application (v0.8, first in game 2026-12-17: three songs in a row ended and followed by themselves, Fat Lip learned: 492 notes, then 4/4 activations on time) – `app/*.cs`, `build.cmd`
+- The exe runs = it cannot be replaced: never stop the user's program, rename it (`FestivalOD.old.exe`) and build; `FOD_OUT=build\test` builds elsewhere.
+- `build.cmd [--no-analyze | --zip]` → `..\FestivalOD\FestivalOD.exe` (the built-in csc.exe: **C# 5 only**, WinRT from the
+  `.winmd` files) + `analyze\` (PyInstaller, `festival_od.spec`, entry `frozen.py`) + the zip (`build\`).
+- `overlay.ps1` / `overlay.cmd` / `overlay.sh` stay until the exe is proven in game; until then a change of the overlay's
+  C# belongs in **both** `overlay.ps1` and `app/`. Then: delete them, `overlay.cmd` = wrapper of the exe.
+- Files: `Program` (modes), `Options` (defaults + command line, `--help`), `Settings` (`settings.json` next to the exe),
+  `MainForm` + `Controls` (no argument or `--window`; dark look, song list, settings, tray, the silent `Toast`), `AutoMode` (start / stop of the automatic
+  mode), `Capture`, `Ocr`, `Analyses` (runner: packed exe → Windows Python with OpenCV → WSL), `AppPaths`, `Log` (every
+  line to the terminal); `SongPlan`, `SongMatch`, `OdOverlay`, `LearnForm`, `CapTestForm` = the C# of `overlay.ps1`.
+- **The window is for everyday use (user's choice, 2026-12-17): little information** – no note counts, dates, activation times,
+  log or status words; only title, artist, instrument, score, "Learn again" for an incomplete plan. A
+  click on a song = its page (scores of the three plans and without Overdrive, number of activations). **Debugging = Log mode**
+  (setting `keep_log`, the same as `--log`): `logs\log_*.txt` with every line of the program and every OCR reading, the key log
+  (`songs\NAME\overlay_log_*.csv`) and the strips of advised songs (`recordings\`, replay them with `--replay`); else `plan.txt`. No notification sound (Windows balloons have one: own `Toast`).
+  On screen: robust = "Balanced", best = "Highest score", safe = "Calm moments only". Count-in, audio lead, warning, logs
+  and folders are only in `settings.json` / on the command line.
+- Folders: next to the exe when a `songs\` folder is there, else the project it sits in, else next to the exe. **An (empty)
+  `FestivalOD\songs` would switch the development build away from the project's songs.**
+- Settings are saved 0.6 s after a change and apply after the song (the overlay restarts in Waiting). "Learn again next time" = folder names in
+  `learn_again`; the song is recognised, then learned as with F8, and the mark goes when its take is done.
+- Tests: `--replay FILE --fast` prints the same lines as `overlay.ps1 -Replay FILE -ReplayFast` (six captures compared);
+  `--settings FILE --songs DIR --takes DIR [--replay FILE [--keep]] [--shot BASE]` = the main window on test folders, a
+  picture of both pages (with `--fast` the window never ends). The sizes follow the Windows scaling by hand (`Px`): the process is DPI aware for the capture.
+- Windows vs WSL vs packed exe (4 recordings, 2 captures): identical `overlay*.json`. Video frame times are rounded to
+  1e-9 s: OpenCV versions differ in the last bits and the 0.15 s beat-line limit is exactly 9 frames.
+- Package outside the repo, PATH = System32 only: Alien Boy learned (303 notes, results match) and recognised, no WSL used.
 
 ## Game rules – VERIFIED by the user (Tap Vocals)
 - Overdrive is measured in **beats**: full bar = 32 beats; one completed phrase (all glowing notes hit) = +25 %;
@@ -117,13 +153,14 @@ values above; with them the robust-plan run (1 miss, late first press that swall
   every 10 s, merging pieces within 1 %. Constant songs keep one tempo (unchanged). Basket Case: 169.6 → 176–179 BPM;
   its beat lines were up to 10.8 beats off the constant grid, 0.18 with the map. The tempo inside a break is a guess.
 - HUD (`hud.py`): artist/title/instrument OCR'd from fixed crops (white-text mask; scrolling titles are stitched from
-  frames inside the highway runs). Optional results-screen check (STATS panel, value cells read separately at x3
+  frames inside the highway runs; a text still in 95 % of the frames is averaged, not stitched: white bits of the
+  stage made "Sum 41 cnnucn"). Optional results-screen check (STATS panel, value cells read separately at x3
   and x2 – "461" was read only at x2, missed = total − perfect − good) → WARNING when the total differs. The total
   is checked against the other cells (`results_from_votes`): a reading equal to Perfect + Good + Missed wins, else it
   must be at least the longest streak (itself misread once, "616" for 516) (Congratulations: "591" read once as "691" out-voted the right one; Missed "0 (0%)"
   is never read). Checked on all six results screens.
 
-## Recordings (`data/`, all match the game's note count)
+## Recordings (`recordings/`, all match the game's note count)
 | Video | Song | Notes |
 |---|---|---|
 | missery.mp4 | Paramore – Misery Business, Tap Vocals, 172.97 BPM | 516 (results screen) |
@@ -177,7 +214,10 @@ changes measure numbers.
   after 240 s, on F8 or F10) → Waiting. F8 in Waiting = the next song is learned again.
 - `SongWatch`: start = ≥ 4 rings; end = highway gone ≥ 3 s AND no white text in the HUD title strip for ≥ 2 s
   (the title stays on during breaks) AND no pause menu (a pause freezes both timers). A song without a note is
-  dropped; under 20 notes is no song.
+  dropped; under 20 notes is no song. In game 2026-12-17 a bright stage after Alien Boy passed for the title's white text:
+  the song never ended and the next one ran under "Done". So `EndCheck` (OdOverlay) sets `Recorder.SongOver` without the
+  highway when the plan's last note is 2 s old, or 5 readings in a row show neither the artist nor the title read before
+  (songs being learned), or after 60 s. Checked on 5 videos and 4 captures: no break ends a song (Basket Case: 28 s).
 - Recognition (`SongMatch`), text first: the HUD is OCR'd once a second for the first 40 s (artist y 700–728, title
   728–762, instrument strip). The instrument must be the plan's and the title must be a known title, or a piece
   (6+ characters) of exactly one (the artist decides between several); two readings in a row must agree. A

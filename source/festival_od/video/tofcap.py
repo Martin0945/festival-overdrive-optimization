@@ -1,17 +1,18 @@
 """Screen recording -> .fcap with the strips the overlay would capture live (checks the live pipeline without the
 game: the chart from the .fcap must match the chart from the video).
 
-    python3 -m festival_od.video.tofcap data/SONG.mp4 [OUT.fcap] [--config video_config.json]
+    python3 -m festival_od.video.tofcap ../recordings/SONG.mp4 [OUT.fcap] [--config video_config.json]
 """
 from __future__ import annotations
 
 import argparse
 import os
 
+from ..runtime import resource_dir, setup_output
 from .signals import VideoConfig, frame_state
 from .source import FcapWriter, VideoSource, crop_region
 
-AFTER_SONG_S = 3.0     # "after_song" regions: the highway was seen and has been gone this long (as screencap.cs)
+AFTER_SONG_S = 3.0     # "after_song" regions: the highway was seen and has been gone this long (as app/ScreenCap.cs)
 
 
 def convert(video: str, out: str, cfg: VideoConfig, progress: bool = True) -> int:
@@ -56,7 +57,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("video")
     ap.add_argument("out", nargs="?")
-    ap.add_argument("--config", default=os.path.join(os.path.dirname(__file__), "video_config.json"))
+    ap.add_argument("--config", default=os.path.join(resource_dir(), "video", "video_config.json"))
     a = ap.parse_args(argv)
     out = a.out or os.path.splitext(a.video)[0] + ".fcap"
     n = convert(a.video, out, VideoConfig.load(a.config))
@@ -64,4 +65,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    setup_output()
     main()

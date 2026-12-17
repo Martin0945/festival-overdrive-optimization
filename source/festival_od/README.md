@@ -1,7 +1,8 @@
 # festival_od – technical notes
 
 Optimizer of Overdrive activations plus chart extraction from a screen recording. The optimizer has no external
-dependencies (Python 3.8+); video extraction needs OpenCV and NumPy. Run everything from the repository root.
+dependencies (Python 3.8+); video extraction needs OpenCV 4 and NumPy (`requirements.txt`). Run everything in the
+folder `source`, in Windows or WSL; `festival_od.spec` packs it as `analyze\festival_od.exe`.
 
 ## One command
 `python3 -m festival_od VIDEO.mp4 [--timesig 3/4] [--bpm auto|120] [--tempo-map map.json] [--name NAME] [--debug]`

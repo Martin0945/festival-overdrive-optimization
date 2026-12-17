@@ -1,0 +1,6 @@
+# The video and capture analysis (python -m festival_od FILE).
+# Only for building the packed analyser (festival_od.spec): pip install pyinstaller
+numpy
+# OpenCV 5 converts video frames to RGB differently (its FFmpeg is newer): notes move by up to 59 ms and scores change.
+# 4.14 gives the same pixels as OpenCV 4.6, on which the detection was calibrated.
+opencv-python-headless>=4.6,<5

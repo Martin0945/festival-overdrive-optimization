@@ -445,6 +445,7 @@ public class Recorder
     public long BytesIn; public string LastError = "";
     public volatile int Rings = -1;
     public LiveOnsets Live; public int LiveRegion = -1;      // screen sync: notes found live in this region
+    public bool NoDrop;            // a replay faster than real time: wait for the writer instead of dropping strips
     public bool Seen { get { return seen; } }
     public string Method { get { return src.Method; } }
     public string GpuPriority { get { var d = src as DxgiSource; return d != null ? d.GpuPriority : "-"; } }
@@ -463,6 +464,7 @@ public class Recorder
     public volatile byte[] HudText, HudInstrument, Results;   // the latest strips (BGR), for the overlay's OCR
     public CapRegion HudTextRegion, HudInstrumentRegion, ResultsRegion, PauseBarRegion, PauseTabRegion;
     public volatile bool HasHudText, Paused;
+    public volatile bool SongOver;                   // set by the overlay: the white in the title strip is not the song's title
     public double TextShareMin = 0.005;
     double lookT = -1e9, slowT = -1e9; volatile bool closeReq;
 
@@ -544,7 +546,7 @@ public class Recorder
     void Add(byte[] rec)
     {
         var t = take; if (t == null) return;
-        try { if (!t.Queue.TryAdd(rec)) Dropped++; }
+        try { if (NoDrop) t.Queue.Add(rec); else if (!t.Queue.TryAdd(rec)) Dropped++; }
         catch (InvalidOperationException) { }
     }
 
@@ -567,11 +569,11 @@ public class Recorder
             if (Tick != null) Tick(t);
         }
         if (closeReq) { closeReq = false; EndTake(); }
-        int ev = Watch.Feed(t, Rings >= MinRings, HasHudText, Paused);
+        int ev = Watch.Feed(t, Rings >= MinRings, HasHudText && !SongOver, Paused);
         if (ev == SongWatch.Started)
         {
             EndTake();
-            BeginTake(NewPath());
+            BeginTake(NewPath()); SongOver = false;
             if (SongStart != null) SongStart(t);
         }
         else if (ev != 0 && SongEnd != null) SongEnd(t, ev == SongWatch.Dropped);

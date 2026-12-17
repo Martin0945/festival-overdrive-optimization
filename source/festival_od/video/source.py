@@ -230,7 +230,8 @@ class VideoSource:
             ok, frame = cap.read()
             if not ok:
                 break
-            yield cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0, frame
+            # rounded: OpenCV 4.6 and 4.14 differ in the last bits, enough to tip a limit of whole frames (0.15 s = 9)
+            yield round(cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0, 9), frame
             i += 1
             if end_s is not None and (self.first_index + i) / self.fps >= end_s:
                 break
@@ -305,5 +306,7 @@ def summary(path: str) -> str:
 
 if __name__ == "__main__":
     import sys
+    from ..runtime import setup_output
+    setup_output()
     for p in sys.argv[1:]:
         print(summary(p))

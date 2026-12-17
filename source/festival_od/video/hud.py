@@ -10,14 +10,18 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections import Counter
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from ..runtime import resource_dir
+
 INSTRUMENTS = [("VOCAL", "Tap Vocals"), ("BASS", "Bass"), ("LEAD", "Lead"), ("DRUM", "Drums")]
 # (y0, y1, x0, x1) at 1920x1080
 LINES = {"artist": (700, 728, 20, 560), "title": (728, 762, 20, 560), "instrument": (995, 1035, 20, 260)}
-OCR_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ocr.ps1")
+OCR_SCRIPT = os.path.join(resource_dir(), "video", "ocr.ps1")
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)          # Windows only: no console window for powershell.exe
 
 
 def slug(text: str) -> str:
@@ -39,19 +43,22 @@ def instrument_of(text: str) -> Optional[str]:
 
 
 def _win_path(path: str) -> str:
-    if shutil.which("wslpath"):
+    """The path as powershell.exe needs it: translated when running in WSL, unchanged on Windows."""
+    if sys.platform != "win32" and shutil.which("wslpath"):
         return subprocess.run(["wslpath", "-w", path], capture_output=True, text=True, check=True).stdout.strip()
     return path
 
 
 def run_ocr(images: Sequence[str]) -> Optional[List[List[str]]]:
     """-> text lines per image, or None when Windows OCR is not available (not on Windows / WSL)."""
-    ps = shutil.which("powershell.exe") or shutil.which("powershell")
+    ps = shutil.which("powershell.exe") or os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                                                        r"System32\WindowsPowerShell\v1.0\powershell.exe")
     if not ps or not images:
         return None
     try:
         out = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", _win_path(OCR_SCRIPT)]
-                             + [_win_path(p) for p in images], capture_output=True, timeout=120)
+                             + [_win_path(p) for p in images], stdin=subprocess.DEVNULL,
+                             capture_output=True, timeout=120, creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:
@@ -68,22 +75,24 @@ def run_ocr(images: Sequence[str]) -> Optional[List[List[str]]]:
 
 
 def ocr_images(video: str, images) -> Tuple[Optional[List[List[str]]], str]:
-    """OCR images (numpy) via a temp folder next to the video (visible to Windows). -> (lines per image, "") or
-    (None, reason)."""
+    """OCR images (numpy) via a temp folder: the system's on Windows, next to the video in WSL (visible to Windows).
+    -> (lines per image, "") or (None, reason)."""
     import cv2
+    folder = tempfile.gettempdir() if sys.platform == "win32" else os.path.dirname(os.path.abspath(video))
+    tmp = None
     try:
-        tmp = tempfile.mkdtemp(prefix=".ocr_", dir=os.path.dirname(os.path.abspath(video)))
-    except OSError as err:
-        return None, f"cannot write the OCR crops next to the video ({err})"
-    try:
+        tmp = os.path.realpath(tempfile.mkdtemp(prefix=".ocr_", dir=folder))
         paths = []
         for i, img in enumerate(images):
             paths.append(os.path.join(tmp, f"{i}.png"))
-            if not cv2.imwrite(paths[-1], img):
-                return None, f"cannot write the OCR crops next to the video ({tmp})"
+            with open(paths[-1], "wb") as f:                # cv2.imwrite fails on Windows paths with accents
+                f.write(cv2.imencode(".png", img)[1].tobytes())
         res = run_ocr(paths)
+    except OSError as err:
+        return None, f"cannot write the OCR crops to {folder} ({err})"
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
     return (res, "") if res is not None else (None, "Windows OCR is not available")
 
 
@@ -110,6 +119,13 @@ def stitch(masks, fine=None, scale=1):
     masks = [masks[i] for i in keep]
     fine = [fine[i] for i in keep] if fine is not None else masks
     k = scale if fine is not masks else 1
+    # A still line: the pixels that stay white (95 % of the frames) make up most of a usual frame. No placing then: white
+    # bits of the stage behind it made it look scrolled (Fat Lip: "Sum 41 cnnucn")
+    still = np.mean(masks, axis=0) >= 0.95
+    if still.sum() >= 0.7 * np.median([m.sum() for m in masks]):
+        cols = np.flatnonzero(still.any(axis=0))
+        a, b = cols[0], cols[-1] + 1
+        return np.mean([f[:, a * k:b * k] for f in fine], axis=0)
     # columns with text in at least 10 % of the frames (a stray white background pixel does not widen the window)
     cols = np.flatnonzero(np.mean([m.max(axis=0) for m in masks], axis=0) >= 0.1)
     if not len(cols):

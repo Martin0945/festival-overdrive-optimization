@@ -212,6 +212,22 @@ class VideoExtraction(unittest.TestCase):
         static = stitch([masks[0]] * 5)
         np.testing.assert_array_equal(static > 0.5, line[:, 90:90 + box] > 0.5)
 
+    def test_hud_still_title_over_a_noisy_stage(self):     # Fat Lip: white bits of the stage, no scrolling
+        from festival_od.video.hud import stitch
+        rnd = np.random.default_rng(6)
+        text = (rnd.random((12, 40)) < 0.4).astype(np.float32)
+        text[0, 0] = text[0, -1] = 1.0
+        masks = []
+        for i in range(40):
+            m = np.zeros((12, 200), np.float32)
+            m[:, 10:50] = text
+            if i % 3 == 0:
+                m[:, 90 + i:150 + i] = rnd.random((12, 60)) < 0.5
+            masks.append(m)
+        pano = stitch(masks)
+        self.assertEqual(pano.shape[1], 40)
+        np.testing.assert_array_equal(pano > 0.5, text > 0.5)
+
     def test_tempo_drift_warns_only_when_the_tempo_changes(self):
         from festival_od.video.signals import fit_beat_grid, tempo_drift
         rnd = np.random.default_rng(7)
@@ -674,6 +690,92 @@ class MergeTakes(unittest.TestCase):
             with open(os.path.join(d, "overlay.json"), "w") as f:
                 json.dump({"status": "ok", "missing": 1}, f)
             self.assertEqual((plan_status(d), plan_missing(d)), ("ok", 1))
+
+
+class Platforms(unittest.TestCase):
+    """The analysis runs on Windows Python, in WSL and as the packed exe."""
+
+    def test_captures_that_must_not_or_cannot_be_deleted(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from festival_od.__main__ import tidy_captures
+        from festival_od.video.source import FcapWriter
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("new.fcap", "old.fcap"):
+                with FcapWriter(os.path.join(d, name), LiveCapture.REGIONS[:1], W, H, {"mode": "learn"}) as w:
+                    w.write(0, 0.0, np.zeros((3, 320, 3), np.uint8))
+            plan = os.path.join(d, "plan.txt")
+            with open(plan, "w") as f:
+                f.write("Learn captures: NEW.fcap, old.fcap\n")     # this capture, listed in another case
+            me = SimpleNamespace(chart=os.path.join(d, "new.fcap"))
+            with mock.patch("os.remove", side_effect=PermissionError("in use")) as remove:
+                line, msg = tidy_captures(me, plan, good=True)
+            remove.assert_called_once_with(os.path.join(d, "old.fcap"))
+            self.assertEqual((line, msg), ("Learn captures: old.fcap, new.fcap", None))   # listed for the next time
+            line, msg = tidy_captures(me, plan, good=True)
+            self.assertEqual((line, sorted(os.listdir(d))), ("Learn captures: new.fcap", ["new.fcap", "plan.txt"]))
+
+    def test_ocr_crops_in_a_folder_with_accents(self):
+        import cv2
+        from unittest import mock
+        from festival_od.video import hud
+        img = np.arange(300, dtype=np.uint8).reshape(10, 10, 3)
+        seen = []
+
+        def ocr(paths):
+            for p in paths:
+                with open(p, "rb") as f:
+                    seen.append(cv2.imdecode(np.frombuffer(f.read(), np.uint8), cv2.IMREAD_COLOR))
+            return [["text"]] * len(paths)
+        with tempfile.TemporaryDirectory() as d:
+            folder = os.path.join(d, "Jiří Žluťoučký")
+            os.mkdir(folder)
+            with mock.patch.object(hud, "run_ocr", ocr), mock.patch("tempfile.gettempdir", return_value=folder):
+                self.assertEqual(hud.ocr_images(os.path.join(folder, "v.mp4"), [img]), ([["text"]], ""))
+            self.assertTrue(np.array_equal(seen[0], img))
+            self.assertEqual(os.listdir(folder), [])
+
+    def test_output_is_utf8_and_flushed_per_line(self):
+        import io
+        from unittest import mock
+        from festival_od.runtime import setup_output
+        raw = io.BytesIO()
+        with mock.patch("sys.stdout", io.TextIOWrapper(raw, encoding="cp1250", newline="\n")):
+            setup_output()
+            print("Song: Beyoncé – 夜に駆ける")
+            self.assertEqual(raw.getvalue().decode("utf-8"), "Song: Beyoncé – 夜に駆ける\n")
+
+    def test_folders_from_source_and_packed(self):
+        from unittest import mock
+        from festival_od import runtime
+        self.assertTrue(os.path.isfile(os.path.join(runtime.resource_dir(), "video", "ocr.ps1")))
+        self.assertTrue(os.path.isdir(os.path.join(runtime.app_dir(), "source", "festival_od")))
+        exe = os.path.join(os.path.abspath("FestivalOD"), "analyze", "festival_od.exe")
+        with mock.patch.object(runtime, "FROZEN", True), mock.patch("sys.executable", exe), \
+                mock.patch("sys._MEIPASS", os.path.dirname(exe), create=True):
+            self.assertEqual(runtime.app_dir(), os.path.abspath("FestivalOD"))
+            self.assertEqual(runtime.resource_dir(), os.path.join(os.path.dirname(exe), "festival_od"))
+
+    def test_frame_times_do_not_depend_on_the_opencv_version(self):
+        import cv2
+        from unittest import mock
+        from festival_od.video.source import VideoSource
+        got = []
+        for last_bits in (-4e-12, 0.0, 4e-12):                         # ms, as OpenCV 4.6 and 4.14 differ
+            src = VideoSource.__new__(VideoSource)
+            src.cv2, src.fps, src.cap = cv2, 60.0, mock.Mock()
+            src.cap.read.side_effect = [(True, None)] * 30 + [(False, None)]
+            src.cap.get.side_effect = [k * 1000 / 60 + last_bits for k in range(30)]
+            got.append([t for t, _ in src.frames()])
+        self.assertEqual(got[0], got[1])
+        self.assertEqual(got[2], got[1])
+
+    def test_relative_path_on_another_drive(self):
+        from unittest import mock
+        from festival_od.runtime import rel_path
+        self.assertEqual(rel_path(os.path.abspath("songs")), "songs")
+        with mock.patch("os.path.relpath", side_effect=ValueError("path is on mount 'D:'")):
+            self.assertEqual(rel_path("songs"), os.path.abspath("songs"))
 
 
 if __name__ == "__main__":
