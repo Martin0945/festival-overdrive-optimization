@@ -132,7 +132,7 @@ public static class Program
     {
         // screen sync: the scan row (+ the rings: notes count only while the highway is on screen). With --log every strip
         // is kept in recordings\live_*.fcap; otherwise the strips go to a temporary file that is deleted.
-        Recorder rec = null; string file = ""; double travel = Capture.Travel();
+        Recorder rec = null; string file = ""; double travel = Capture.Travel(o.SongsPath);
         if (o.Capture && o.DemoAt < 0 && travel != 0)
         {
             file = o.KeepLog ? Capture.NewPath(o, "live") : Path.Combine(Path.GetTempPath(), "fod_sync_" + System.Diagnostics.Process.GetCurrentProcess().Id + ".fcap");

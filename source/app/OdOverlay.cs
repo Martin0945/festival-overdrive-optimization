@@ -44,7 +44,7 @@ public class OdOverlay : Form
     public static double DemoAt = -1; public static string DemoShot = ""; public static bool SaveLog;
     public static bool Compact, Sound = true; public static double LeadS = 0.06, Volume = 0.6;
     public static int CountEvery = 2, CountClicks = 3; public static double WarnS = 4;
-    public static Recorder Cap; public static LiveOnsets Live; public static double TravelS = double.NaN;
+    public static Recorder Cap; public static LiveOnsets Live; public static double TravelS = double.NaN, NewTravelS = double.NaN;   // New: just measured, used from the next song on
     static bool ScreenSync { get { return Live != null && !double.IsNaN(TravelS); } }
     bool locked, screenSeen;    // the sync matched 8+ notes; a note was seen on the screen since F8
     volatile List<KeyValuePair<double, int>> cues = new List<KeyValuePair<double, int>>();   // song time, 0 = click / 1 = accent
@@ -434,6 +434,7 @@ public class OdOverlay : Form
         {
             state = forceLearn ? Learning : Listening; fixedLearn = forceLearn; forceLearn = false;
             armed = false; plan = null; byText = false; note = fixedLearn ? "learning it again (F8)" : ""; againFolder = "";
+            if (!double.IsNaN(NewTravelS)) TravelS = NewTravelS;
             early.Clear(); earlyKeys.Clear(); match = new SongMatch(Songs);
             songT = t; ocrT = -1e9; endT = double.NaN; takeNotes = 0; statsHits = 0; hudRead = ""; hudTexts.Clear(); roadT = t; otherText = 0;
         }
@@ -638,7 +639,10 @@ public class OdOverlay : Form
         }
         catch (Exception e) { text += ": " + e.Message; }
         ReloadSongs();
-        lock (lk) lastResult = text;
+        double tr = TravelS;         // a learned take measures it: the highway speed is a setting of the game
+        try { tr = global::Capture.Travel(SongsDir); } catch (Exception e) { Log.Line("Note travel: " + e.Message); }
+        if (tr != 0 && tr != TravelS) Log.Line(string.Format("Note travel {0:N0} ms from the next song on (was {1:N0} ms).", tr * 1000, TravelS * 1000));
+        lock (lk) { lastResult = text; if (tr != 0) NewTravelS = tr; }
         Log.Line(); Log.Line(text + "   (" + Songs.Count + " songs known)");
     }
 

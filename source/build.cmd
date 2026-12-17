@@ -23,7 +23,7 @@ if not exist "%OUT%" mkdir "%OUT%"
 if not exist "%OUT%" (echo BUILD FAILED: cannot create %OUT%. & exit /b 1)
 
 rem compiled under another name first: a failed build leaves the old exe
-"%FW%\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /utf8output /out:"%OUT%\FestivalOD.new.exe" ^
+"%FW%\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /utf8output /out:"%OUT%\FestivalOD.new.exe" /win32icon:app\icon.ico /resource:app\icon.ico,icon.ico ^
   /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /r:Microsoft.VisualBasic.dll ^
   /r:System.Runtime.dll /r:System.Runtime.InteropServices.WindowsRuntime.dll ^
   /r:"%MD%\Windows.Foundation.winmd" /r:"%MD%\Windows.Media.winmd" /r:"%MD%\Windows.Graphics.winmd" ^

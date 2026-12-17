@@ -261,7 +261,8 @@ def open_source(path: str):
 def press_offset(events, keys, lane_vk: Sequence[int], guess: float = 0.4, window: float = 0.08):
     """Key presses of a live capture against the notes on the scan row -> (median press - note time, presses matched).
     That is the note's travel to the hit line plus the player's own timing: what the overlay's screen sync needs.
-    Each lane press takes the note of its lane nearest to `guess` before it, then again around the first median."""
+    The highway speed is a setting of the game, so every travel from 0.1 to 1.2 s is tried: the one where the most
+    presses have a note of their lane within 30 ms wins (`guess` only settles a tie)."""
     lanes = {vk: i for i, vk in enumerate(lane_vk)}
     by_lane: Dict[int, List[float]] = {}
     for e in events:
@@ -280,10 +281,11 @@ def press_offset(events, keys, lane_vk: Sequence[int], guess: float = 0.4, windo
             if best is not None and abs(best - center) <= tol:
                 out.append(best)
         return out
-    first = match(guess, 0.25)
-    if len(first) < 5:
-        return None, len(first)
-    final = match(float(np.median(first)), window)
+    tries = [(len(match(k / 100, 0.03)), -abs(k / 100 - guess), k / 100) for k in range(10, 121)]
+    n, _, center = max(tries)
+    if n < 5:
+        return None, n
+    final = match(float(np.median(match(center, 0.05))), window)
     return (float(np.median(final)) if final else None), len(final)
 
 

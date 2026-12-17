@@ -93,9 +93,9 @@ public static class Capture
     }
 
     // scan row -> hit line (s): measured from a learned take's key presses (songs\settings.json), else the config's guess
-    public static double Travel()
+    public static double Travel(string songsDir)
     {
-        string f = Path.Combine(AppPaths.Songs, "settings.json");
+        string f = Path.Combine(songsDir, "settings.json");
         double t = File.Exists(f) ? Num(ReadJson(f), "travel_s") : 0;
         return t != 0 ? t : Num(Cfg, "travel_s");
     }

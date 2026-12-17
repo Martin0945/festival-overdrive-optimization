@@ -45,7 +45,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   song has no robust plan), `--best` / `--safe` = those plans, `--json FILE` = that file. F8 get
   ready, F10 close (report). A hold activation is cued at its target time ("press SPACE while holding ...");
   activating during a hold is the user's practice, its exact scoring (hold ticks after the press doubled) is assumed.
-- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (58 tests, all pass, in WSL and with
+- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (60 tests, all pass, in WSL and with
   the Windows Python). The
   overlay has no unit tests: replay a capture as the screen, `FestivalOD.exe --replay FILE.fcap --fast --no-sound`
   (prints song start / recognition / end; `--no-ocr` = notes only, `--songs-dir DIR` = other plans, without
@@ -72,6 +72,8 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
 - The exe runs = it cannot be replaced: never stop the user's program, rename it (`FestivalOD.old.exe`) and build; `FOD_OUT=build\test` builds elsewhere.
 - `build.cmd [--no-analyze | --zip]` → `..\FestivalOD\FestivalOD.exe` (the built-in csc.exe: **C# 5 only**, WinRT from the
   `.winmd` files) + `analyze\` (PyInstaller, `festival_od.spec`, entry `frozen.py`) + the zip (`build\`).
+- Icon `app\icon.ico` (user's choice: a bolt over the highway, no rounded square; under 40 px the same with bolder notes), for the
+  exe, the window and the tray.
 - The old scripts `overlay.ps1` / `overlay.sh` were deleted on 2026-12-17 (in git up to v0.8.0-beta); their option names
   (`--no-sound`) still work. `*.cmd` files have CRLF line ends.
 - Files: `Program` (modes), `Options` (defaults + command line, `--help`), `Settings` (`settings.json` next to the exe),
@@ -181,6 +183,15 @@ changes measure numbers.
   → `songs/settings.json` (only from a `mode: learn` capture; plan runs only print it), which the overlay prefers over `video_config.json`. In game (Alien Boy `--learn`, 297
   presses): **0.294 s** – the ring estimate was 0.1 s too high (presses include the player's own timing).
   `songs/settings.json` now holds 0.3175 s (785 presses, `live_20261204_202848.fcap`).
+- **Highway speed** is a setting of the game; players keep one speed (user, 2026-12-17), so `travel_s` is measured while learning
+  and stays. `press_offset` tries every travel from 0.1 to 1.2 s; the app uses a new value from the next song on
+  (`NewTravelS`), before it needed a restart. The tempo and the plans do not depend on the speed.
+  The user plays at track speed 1 (head on the scan row ~0.077 s, travel 0.309 s). Checked at speed 2 (Alien Boy, 2026-12-17,
+  `live_20261217_201514.fcap`): travel 0.153 s, heads ~0.042 s = 2-3 frames; 8 of 303 notes were lost (dark outer lanes, peaks
+  47-88). `detect_events` now sees the short heads (< 0.75 x `head_ref_s`) and runs again with the times scaled and a lower
+  start threshold per lane (0.4 x its typical peak): 303 of 303, no false note, same phrases. The 0.4 is narrow (0.35: two
+  false notes from the fading highway, 0.45: one lost) and comes from this one song. Eight recordings at speed 1 give the same plans as before. NOT checked: lifts at speed 2, speeds
+  over 2 or under 1.
 - `LiveOnsets` vs Python on 3 captures: no false notes, 86–94 % of notes (chords of 3+ lanes and lifts dropped),
   +4 ms. DXGI on the desktop: 0.5 ms per frame.
 - In game (2026-12-04): `--capture-test` 57 fps. Alien Boy `--learn` 49 fps = the game's own frame rate (even ~20 ms

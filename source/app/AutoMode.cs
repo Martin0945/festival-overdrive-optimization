@@ -18,7 +18,7 @@ public class AutoMode
     public static AutoMode Open(Options o)
     {
         var m = new AutoMode(o);
-        m.travel = Capture.Travel();
+        m.travel = Capture.Travel(o.SongsPath);
         if (o.Replay != "") m.replay = Capture.NewReplay(o);      // test: a capture file plays the screen
         bool test = m.replay != null;
         OdOverlay.DryRun = test && !o.ReplayKeep; OdOverlay.Verbose = test; OdOverlay.SyncOcr = test && o.ReplayFast;

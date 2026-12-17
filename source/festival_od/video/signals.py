@@ -10,7 +10,7 @@ travel time can be ignored (offset_s).
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field, replace
 from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -30,6 +30,10 @@ class VideoConfig:
     min_pulse_s: float = 0.03         # shorter blips are noise / beat lines crossing the lane
     head_min_s: float = 0.03          # note-head duration is estimated from pulses of this length ...
     head_max_s: float = 0.15          # ... up to this length (longer ones are holds)
+    head_ref_s: float = 0.077         # ... and this long at highway speed 1, where the times here were set. The speed is a
+    fast_highway: float = 0.75        # setting of the game: heads shorter than this x head_ref_s = a faster highway, then the
+    fast_hi_fraction: float = 0.4     # times of a note's passage shrink with it and hi_threshold falls to this x the lane's
+                                      # typical peak, at least 2 x lo_threshold (0 = off)
     fall_fraction: float = 0.4        # a note/hold ends when the signal drops below this fraction of its peak
     line_peak_max: float = 90.0       # pulses shorter than min_pulse_s are only kept if their peak reaches this
     min_peak_fraction: float = 0.0    # OFF by default (0): pulses weaker than this fraction of the lane's median pulse are dropped
@@ -271,7 +275,25 @@ def detect_pulses(t: np.ndarray, s: np.ndarray, hi: float, lo: float, min_pulse_
 def detect_events(times: Sequence[float], colors: np.ndarray, cfg: VideoConfig,
                   wide: Optional[np.ndarray] = None, grid: Optional[dict] = None, profile: Optional[np.ndarray] = None):
     """colors: (frames, lanes, 3) narrow strips (timing). wide: same, wide strips (glow). profile: (frames, lanes, 10,
-    3) columns across the lane (sample_profile; lifts by their shape). -> (events, stats)"""
+    3) columns across the lane (sample_profile; lifts by their shape). -> (events, stats)
+
+    On a faster highway (found by its short note heads) a second pass uses adapted limits: at speed 2 a head is 2-3
+    frames on the scan row, its brightest part falls between two frames and the darker outer lanes peaked at 47-88
+    (8 of 303 notes lost on Alien Boy)."""
+    events, stats = _detect_events(times, colors, cfg, wide, grid, profile)
+    k = stats[0]["head_s"] / cfg.head_ref_s if events else 1.0
+    if cfg.fast_hi_fraction > 0 and k < cfg.fast_highway:
+        fast = replace(cfg, min_pulse_s=cfg.min_pulse_s * k,
+                       head_min_s=cfg.head_min_s * k, head_max_s=cfg.head_max_s * k, merge_onset_s=cfg.merge_onset_s * k,
+                       lift_gap_max_s=cfg.lift_gap_max_s * k, lift_side_s=cfg.lift_side_s * k, lift_base_s=cfg.lift_base_s * k)
+        his = [min(cfg.hi_threshold, max(2 * cfg.lo_threshold, cfg.fast_hi_fraction * x["ref"] or cfg.hi_threshold))
+               for x in stats]
+        events, stats = _detect_events(times, colors, fast, wide, grid, profile, his)
+    return events, stats
+
+
+def _detect_events(times, colors, cfg: VideoConfig, wide=None, grid=None, profile=None, lane_hi=None):
+    # lane_hi: every lane's own start threshold instead of hi_threshold; the glow is still judged on frames above hi_threshold
     t = np.asarray(times, dtype=np.float64)
     wide = colors if wide is None else wide
     bg = estimate_background(colors)
@@ -288,7 +310,7 @@ def detect_events(times: Sequence[float], colors: np.ndarray, cfg: VideoConfig,
         sig = s[:, lane]
         quiet = sig[sig < cfg.hi_threshold]              # noise from frames without notes
         sigma = 1.4826 * float(np.median(np.abs(quiet - np.median(quiet)))) if len(quiet) else 0.0
-        hi = max(cfg.hi_threshold, cfg.noise_sigmas * sigma)
+        hi = max(lane_hi[lane] if lane_hi else cfg.hi_threshold, cfg.noise_sigmas * sigma)
         lo = max(cfg.lo_threshold, 0.4 * cfg.noise_sigmas * sigma)
         ps = detect_pulses(t, sig, hi, lo, cfg.min_pulse_s, cfg.fall_fraction, cfg.line_peak_max)
         ref = float(np.median([p[4] for p in ps])) if len(ps) >= 5 else 0.0
@@ -345,7 +367,10 @@ def detect_events(times: Sequence[float], colors: np.ndarray, cfg: VideoConfig,
             continue
         # glow test on the head only, on the wide strip: the LEAST white frame above threshold.
         # A glowing note is white all over; coloured notes have pale highlights but a saturated body.
-        ks = [k for r0, _, a, b in parts for k in range(a, b) if t[k] <= r0 + head and s[k, lane] >= hi] or [k0]
+        ks = [k for r0, _, a, b in parts for k in range(a, b)
+              if t[k] <= r0 + head and s[k, lane] >= max(hi, cfg.hi_threshold)]
+        if not ks:                                       # a weak note of a fast highway: its strongest frame (the first
+            ks = [k0 + int(np.argmax(s[k0:k1, lane]))] if lane_hi else [k0]          # one may be the note's dark edge)
         ratios = []
         for k in ks:
             c = np.clip(dw[k, lane], 0, None)
@@ -470,7 +495,8 @@ def _split_lifts(raw, t, s, colors, cfg: VideoConfig, widths=None):
             # darker blend of both, so one bright frame is enough
             tinted = (before > cfg.lift_gap_colour and after < cfg.lift_tint and max(lit) >= cfg.lift_bright
                       and t[ks[-1]] - t[ks[i]] <= cfg.lift_gap_max_s)
-            if (grey or tinted) and max(s[k, lane] for k in ks[i:]) >= hi:   # as strong as a real note
+            # not one frame captured twice (a live capture is faster than the game draws)
+            if (grey or tinted) and t[ks[-1]] - t[ks[i]] >= 0.012 and max(s[k, lane] for k in ks[i:]) >= hi:   # as strong as a real note
                 cut = i
                 break
         if cut is not None:

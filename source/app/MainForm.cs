@@ -52,7 +52,7 @@ public class MainForm : Form
         Text = "Festival OD"; Font = new Font("Segoe UI", 10); AutoScaleMode = AutoScaleMode.None; BackColor = Dark.Back; ForeColor = Dark.Text;
         var room = Screen.PrimaryScreen.WorkingArea.Size;
         Size = new Size(Math.Min(Px(560), room.Width), Math.Min(Px(680), room.Height)); MinimumSize = new Size(Px(460), Px(420));
-        StartPosition = FormStartPosition.CenterScreen; Icon = MakeIcon();
+        StartPosition = FormStartPosition.CenterScreen; Icon = AppIcon();
 
         // the header: a coloured dot, the state, a line about it, the settings button
         var top = new TableLayoutPanel { Dock = DockStyle.Top, Height = Px(96), ColumnCount = 3, RowCount = 2, Padding = new Padding(Px(14), Px(12), Px(12), 0) };
@@ -80,7 +80,7 @@ public class MainForm : Form
         menu.Items.Add("Open", null, (s, e) => ShowUp());
         menu.Items.Add("Turn the overlay on / off", null, (s, e) => Toggle());
         menu.Items.Add("Quit", null, (s, e) => Quit());
-        tray.Icon = Icon; tray.Text = "Festival OD"; tray.ContextMenuStrip = menu; tray.DoubleClick += (s, e) => ShowUp(); tray.Visible = true;
+        tray.Icon = new Icon(Icon, SystemInformation.SmallIconSize); tray.Text = "Festival OD"; tray.ContextMenuStrip = menu; tray.DoubleClick += (s, e) => ShowUp(); tray.Visible = true;
 
         Analyses.Finished += (f, json) => { result = Say(json); songsChanged = true; };
         timer.Tick += (s, e) => Tick();
@@ -137,18 +137,9 @@ public class MainForm : Form
         };
     }
 
-    static Icon MakeIcon()       // a white bolt on violet: no picture file to carry
+    static Icon AppIcon()        // app\icon.ico, embedded by build.cmd (also the icon of the exe)
     {
-        using (var b = new Bitmap(32, 32))
-        {
-            using (var g = Graphics.FromImage(b)) using (var violet = new SolidBrush(Dark.Accent))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.FillEllipse(violet, 0, 0, 31, 31);
-                g.FillPolygon(Brushes.White, new[] { new Point(18, 4), new Point(8, 18), new Point(15, 18), new Point(13, 28), new Point(24, 13), new Point(17, 13) });
-            }
-            return Icon.FromHandle(b.GetHicon());
-        }
+        using (var f = typeof(MainForm).Assembly.GetManifestResourceStream("icon.ico")) return new Icon(f);
     }
 
     // ---------------------------------------------------------------- the automatic mode

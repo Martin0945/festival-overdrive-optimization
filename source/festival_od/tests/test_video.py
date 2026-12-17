@@ -591,6 +591,23 @@ class LiveCapture(unittest.TestCase):
         ev, _ = detect_events(t, cols, cfg, wide)
         self.assertEqual(len(ev), len(TRUTH))
 
+    def test_fast_highway_keeps_its_weak_notes(self):
+        """Alien Boy at track speed 2: a head is 2-3 frames long and peaked at 47-88 instead of ~117 in the outer lanes."""
+        cfg = VideoConfig(scan_y=SCAN_Y, lanes=LANES, hi_threshold=70, lo_threshold=20, signal_mix=0.5)
+
+        def found(frames):                                # 20 notes in each of two lanes, every 5th one weak, one with a dark edge
+            t = np.arange(0, 22, 1 / 60)
+            col = np.full((len(t), 3, 3), 60.0)
+            for i in range(40):
+                k = 60 + 30 * i
+                col[k:k + frames, i % 2] += (55 if i % 5 == 4 else 120)      # white = glowing
+            col[60 + 30 * 10 - 1, 0] -= 45                # dark edge in front of note 10: above the lowered threshold
+            return detect_events(t, col, cfg)[0]
+        fast = found(2)
+        self.assertEqual(len(fast), 40)
+        self.assertTrue(all(e.white > 0.9 for e in fast))
+        self.assertEqual(len(found(5)), 32)               # speed 1: the limits stay as they were
+
     def test_press_offset(self):
         from festival_od.video.signals import Event
         from festival_od.video.source import press_offset
@@ -600,6 +617,18 @@ class LiveCapture(unittest.TestCase):
         off, n = press_offset(ev, keys, [68, 70])
         self.assertEqual(n, 40)
         self.assertAlmostEqual(off, 0.42, places=3)
+
+    def test_press_offset_at_other_highway_speeds(self):    # dense lanes: the note nearest to a guess would be wrong
+        from festival_od.video.signals import Event
+        from festival_od.video.source import press_offset
+        rnd = np.random.default_rng(11)
+        ts = 1.0 + np.cumsum(rnd.choice([0.15, 0.2, 0.3], 200))
+        ev = [Event(t, t + 0.05, int(rnd.integers(0, 3)), 0.0) for t in ts]
+        for travel in (0.13, 0.2, 0.31, 0.6, 1.0):
+            keys = [(e.time + travel + rnd.normal(0, 0.015), 68 + e.lane, True) for e in ev]
+            off, n = press_offset(ev, keys, [68, 69, 70])
+            self.assertAlmostEqual(off, travel, delta=0.006)
+            self.assertGreater(n, 190)
 
 
 class MergeTakes(unittest.TestCase):
