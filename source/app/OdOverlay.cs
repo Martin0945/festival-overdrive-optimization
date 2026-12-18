@@ -53,7 +53,7 @@ public class OdOverlay : Form
     // the options of the window, the sounds and the test pictures (before Start / Create)
     public static void Set(Options o)
     {
-        DemoAt = o.DemoAt; DemoShot = o.DemoShot; SaveLog = o.KeepLog; Compact = o.Compact; Sound = o.Sound; Marks = o.Marks; MarkLog = o.MarkLog; RestartAt = o.RestartAt;
+        DemoAt = o.DemoAt; DemoShot = o.DemoShot; SaveLog = o.KeepLog; Compact = o.Compact; Sound = o.Sound; Marks = o.Marks; ShowBadge = o.PlanBadge; MarkLog = o.MarkLog; RestartAt = o.RestartAt;
         LeadS = o.AudioLeadMs / 1000.0; Volume = o.Volume; CountEvery = o.CountEvery; CountClicks = o.CountClicks; WarnS = o.WarnS;
     }
 
@@ -904,7 +904,7 @@ public class OdOverlay : Form
     }
 
     // ---------------------------------------------------------------- the marks on the highway (Highway.cs)
-    public static bool Marks = true; public static string MarkLog = ""; public static double RestartAt = -1;      // tests
+    public static bool Marks = true, ShowBadge = true; public static string MarkLog = ""; public static double RestartAt = -1;      // tests
     readonly NoteTracker track = new NoteTracker(); SongPlan tracked; readonly StringBuilder markLog = new StringBuilder("t,tau,lane,late,target_late,sees,speed\n");
     readonly List<double> behind = new List<double>();       // the frame against the note in the captured pictures, for the log
     double trackMs, trackMax; int trackN;          // what following the notes costs per picture, for the report
@@ -1093,7 +1093,7 @@ public class OdOverlay : Form
     const double BadgeS = 3.0;
     void PlanBadge(Graphics g, double now)
     {
-        if (double.IsNaN(changedS) || now < changedS) return;
+        if (!ShowBadge || double.IsNaN(changedS) || now < changedS) return;
         double age = now - changedS;
         if (age < BadgeS)
         {

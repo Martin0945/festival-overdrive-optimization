@@ -29,6 +29,7 @@ public class Settings
             if (d.TryGetValue("y", out v)) o.Y = Convert.ToInt32(v, inv);
             if (d.TryGetValue("compact", out v)) o.Compact = (bool)v;
             if (d.TryGetValue("marks", out v)) o.Marks = (bool)v;
+            if (d.TryGetValue("plan_badge", out v)) o.PlanBadge = (bool)v;
             if (d.TryGetValue("sound", out v)) o.Sound = (bool)v;
             if (d.TryGetValue("volume", out v)) o.Volume = Convert.ToDouble(v, inv);
             if (d.TryGetValue("audio_lead_ms", out v)) o.AudioLeadMs = Convert.ToInt32(v, inv);
@@ -54,7 +55,7 @@ public class Settings
         var o = Opt; List<string> again; lock (LearnAgain) again = new List<string>(LearnAgain);
         var d = new Dictionary<string, object> {
             { "lanes", o.Lanes }, { "od_key", o.OdKey }, { "plan", o.Safe ? "safe" : o.Best ? "best" : "robust" }, { "x", o.X }, { "y", o.Y },
-            { "compact", o.Compact }, { "marks", o.Marks }, { "sound", o.Sound }, { "volume", o.Volume }, { "audio_lead_ms", o.AudioLeadMs },
+            { "compact", o.Compact }, { "marks", o.Marks }, { "plan_badge", o.PlanBadge }, { "sound", o.Sound }, { "volume", o.Volume }, { "audio_lead_ms", o.AudioLeadMs },
             { "count_every", o.CountEvery }, { "count_clicks", o.CountClicks }, { "warn_s", o.WarnS }, { "keep_log", o.KeepLog },
             { "songs_dir", o.SongsDir }, { "takes_dir", o.TakesDir }, { "learn_again", again } };
         var js = new JavaScriptSerializer(); var items = new List<string>();

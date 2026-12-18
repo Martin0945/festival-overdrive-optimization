@@ -82,7 +82,9 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   line to the terminal); `SongPlan`, `SongMatch`, `OdOverlay`, `LearnForm`, `CapTestForm` = the overlay itself. On-screen texts in English.
 - **The window is for everyday use (user's choice, 2026-12-17): little information** – no note counts, dates, activation times,
   log or status words; only title, artist, instrument, score, "Learn again" for an incomplete plan. A
-  click on a song = its page (scores of the three plans and without Overdrive, number of activations). **Debugging = Log mode**
+  click on a song = its page (scores of the three plans and without Overdrive, number of activations). A search box above the list
+  (Ctrl+F; the cross or Esc clears it and brings back the selection and scroll from before; title, artist, instrument, case and accents ignored). Setting "Show new plan" (`plan_badge`, `--no-plan-badge`,
+  default on, user 2026-12-18) hides only the badge, the plan changes all the same. **Debugging = Log mode**
   (setting `keep_log`, the same as `--log`): `logs\log_*.txt` with every line of the program and every OCR reading, the key log
   (`songs\NAME\overlay_log_*.csv`) and the strips of advised songs (`recordings\`, replay them with `--replay`); else `plan.txt`. No notification sound (Windows balloons have one: own `Toast`).
   On screen: robust = "Balanced", best = "Highest score", safe = "Calm moments only". Count-in, audio lead, warning, logs

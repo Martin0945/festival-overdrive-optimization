@@ -18,6 +18,7 @@ public class Options
     public bool Best, Safe, Robust;                  // at most one; none = robust
     public int X = -1, Y = -1;                       // window position, -1 = the default place
     public bool Compact = true, Marks = true;        // Marks: the Overdrive note marked on the highway
+    public bool PlanBadge = true;                    // the overlay shows "new plan" when a miss changed the plan
     // sound
     public bool Sound = true; public int AudioLeadMs = 60, CountEvery = 2, CountClicks = 3; public double Volume = 0.6, WarnS = 4;
     // capture and files
@@ -80,6 +81,7 @@ public class Options
         new Opt("compact", "", null, (o, v) => o.Compact = true, "small window next to the highway at the hit line (default)"),
         new Opt("large", "", null, (o, v) => o.Compact = false, "large window at the top with a mini highway"),
         new Opt("no-marks", "", null, (o, v) => o.Marks = false, "nothing drawn on the highway (default: a frame around the Overdrive note)"),
+        new Opt("no-plan-badge", "", null, (o, v) => o.PlanBadge = false, "no \"new plan\" in the overlay when the plan changes after a miss (it changes all the same)"),
         new Opt("no-sound", "", null, (o, v) => o.Sound = false, "no audio count-in"),
         new Opt("audio-lead-ms", "", "MS", (o, v) => o.AudioLeadMs = I(v), "play sounds this much earlier (default 60; raise it if the tone is late)"),
         new Opt("volume", "", "0-1", (o, v) => o.Volume = F(v), "volume (default 0.6)"),
