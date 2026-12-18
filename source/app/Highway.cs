@@ -22,8 +22,29 @@ public static class Highway
     public static double X(int lane, double y) { return Far[lane] + (Near[lane] - Far[lane]) * (y - Scan) / (RingRow - Scan); }
     public static double Column(int lane, double y) { return X(lane, y) - ColumnAt * (y - Horizon); }
 
-    // the part of the screen with the columns; read live, never saved
-    public static readonly CapRegion Region = new CapRegion { Id = 9, Name = "lanes", Y0 = 450, Y1 = 794, X0 = 650, X1 = 1200, Step = 4 };
+    // the part of the screen with the columns (read live; lane 4's centre reaches x 1233 at the bottom)
+    public static readonly CapRegion Region = new CapRegion { Id = 9, Name = "lanes", Y0 = 450, Y1 = 794, X0 = 650, X1 = 1240, Step = 2 };
+    // What a take keeps of it (since 2026-12-18, for dense lifts): per row of Region and lane two pixels, the mean of the Px pixels of the
+    // column the tracker reads and of Px pixels at the lane's centre - a lift's triangle is only there. Not a part of the screen: the
+    // header's y0..y1/x0..x1 only give its size.
+    public static readonly CapRegion Saved = new CapRegion { Id = 9, Name = "lanes", Y0 = 0, Y1 = 1, X0 = 0, X1 = Region.Rows * 5 * 2 };
+    public static int Centre(int lane, double y) { return (int)X(lane, y) - Px / 2; }
+
+    // d = Region read from the screen -> Saved at o[at..]
+    public static void Pack(byte[] d, byte[] o, int at)
+    {
+        var r = Region; int w = r.X1 - r.X0;
+        for (int i = 0; i < r.Rows; i++)
+        {
+            int y = r.Y0 + i * r.Step;
+            for (int l = 0; l < 5; l++, at += 6)
+            {
+                Mean(d, (i * w + (int)Column(l, y) - 1 - r.X0) * 3, o, at);
+                Mean(d, (i * w + Centre(l, y) - r.X0) * 3, o, at + 3);
+            }
+        }
+    }
+    static void Mean(byte[] d, int k, byte[] o, int at) { for (int c = 0; c < 3; c++) o[at + c] = (byte)((d[k + c] + d[k + 3 + c] + d[k + 6 + c] + 1) / 3); }
 }
 
 // Follows the notes on the highway. The game's highway stutters (all notes come up to ~40 ms late and catch up), and the chart's own
@@ -34,7 +55,8 @@ public class NoteTracker
     readonly double[,,] empty; readonly double[,] sum; bool started;       // the empty highway; running total of the change from it [lane, row]
     public double Late, TargetLate, Speed = 1; public bool Sees;           // Late = how much later than calculated all notes are now (s); TargetLate = the target note
     double own; int target = -1;                       // own = the target's own difference from Late (its chart time)
-    double late1, late2; int smoothed;                 // the last two measured values of the target, how many there were
+    readonly List<KeyValuePair<double, double>> recent = new List<KeyValuePair<double, double>>();   // the target's measured values of the last 45 ms
+    double smoothT = double.NaN, lastT = double.NaN;   // when the smoothing of this target began, the last picture
     readonly byte[] last = new byte[5 * Highway.Region.Rows * 3 * Highway.Px];
     static readonly double[] Rel = Speeds(); readonly double[] speedScore = new double[Rel.Length]; int speedFrames; double speed0 = 1;
 
@@ -105,21 +127,23 @@ public class NoteTracker
     // notes (sorted) + shift = the clock time a chart note should cross the scan row, mask = its lanes; aim = the target note or -1
     public void Follow(double t, double[] notes, double shift, int[] mask, int aim)
     {
+        double dt = double.IsNaN(lastT) ? 1 / 60.0 : Math.Max(0.001, Math.Min(0.1, t - lastT)), f60 = dt * 60;   // the steps were tuned at 60 pictures/s
+        lastT = t; double fade = Math.Pow(0.9, f60);
         var seen = new List<KeyValuePair<double, int>>(); double first = double.NaN, last = 0, late;
         int i = Array.BinarySearch(notes, t - shift - 0.20 / Speed); if (i < 0) i = ~i;
         for (; i < notes.Length && notes[i] + shift < t + 0.55 / Speed && seen.Count < 10; i++)
         {
             seen.Add(new KeyValuePair<double, int>(notes[i] + shift, mask[i])); last = notes[i]; if (double.IsNaN(first)) first = last;
         }
-        if (seen.Count == 0) Late *= 0.9;
+        if (seen.Count == 0) Late *= fade;
         else
         {
             bool sure = Best(t, seen, Speed, -Reach, Reach, Late, out late) > 12 * seen.Count;
-            Late = sure ? late : Late * 0.9;
+            Late = sure ? late : Late * fade;
             if (sure && speedFrames < 400 && (last - first) * Speed > 0.25) LearnSpeed(t, seen);
         }
         Sees = false;
-        if (aim != target) { target = aim; own = 0; smoothed = 0; }
+        if (aim != target) { target = aim; own = 0; smoothT = double.NaN; recent.Clear(); }
         double raw = Late + own;
         if (aim >= 0)
         {
@@ -127,21 +151,27 @@ public class NoteTracker
             if (tau > -0.57 && tau < 0.22)
             {
                 var one = new List<KeyValuePair<double, int>> { new KeyValuePair<double, int>(notes[aim] + shift, mask[aim]) };
-                if (Best(t, one, Speed, Late - 0.048, Late + 0.048, Late + own, out late) > 15) { Sees = true; own += 0.3 * (late - Late - own); raw = late; }
+                if (Best(t, one, Speed, Late - 0.048, Late + 0.048, Late + own, out late) > 15) { Sees = true; own += (1 - Math.Pow(0.7, f60)) * (late - Late - own); raw = late; }
             }
         }
-        Smooth(raw);
+        Smooth(t, raw, f60);
     }
 
-    // The measured lateness jumps (4 ms steps, single repeated frames 16 ms late), so the frame would shake: the median of three, then a
-    // slow approach. On 14 activations of two videos the frame shakes 15 x less and is as far from the note as without it.
-    void Smooth(double raw)
+    // The measured lateness jumps (4 ms steps, single repeated frames 16 ms late), so the frame would shake: the median of the last 45 ms
+    // (3 pictures at 60/s), then a slow approach. On 14 activations of two videos the frame shakes 15 x less and is as far from the note as
+    // without it. Counted in time, not in pictures: a game at 120 fps gives twice as many.
+    void Smooth(double t, double raw, double f60)
     {
-        if (smoothed == 0) late1 = late2 = raw;
-        double mid = Math.Max(Math.Min(raw, late1), Math.Min(Math.Max(raw, late1), late2));
-        late2 = late1; late1 = raw; smoothed++;
-        TargetLate += smoothed < 7 ? (mid - TargetLate) / smoothed : 0.15 * Math.Max(-0.015, Math.Min(0.015, mid - TargetLate));
+        recent.Add(new KeyValuePair<double, double>(t, raw));
+        while (t - recent[0].Key > 0.045) recent.RemoveAt(0);
+        var v = new List<double>(); foreach (var r in recent) v.Add(r.Value); v.Sort();
+        double mid = v.Count % 2 == 1 ? v[v.Count / 2] : (v[v.Count / 2 - 1] + v[v.Count / 2]) / 2;
+        if (double.IsNaN(smoothT)) { smoothT = t; TargetLate = mid; return; }
+        double age = t - smoothT;                    // the first 0.1 s: the plain mean, then the slow approach
+        if (age < 0.1) TargetLate += (mid - TargetLate) * f60 / (age * 60 + f60);       // = 1/n at an even pace
+        else TargetLate += (1 - Math.Pow(0.85, f60)) * Math.Max(-0.015, Math.Min(0.015, mid - TargetLate));
     }
+
 
     void LearnSpeed(double t, List<KeyValuePair<double, int>> seen)
     {
@@ -304,23 +334,23 @@ public class MarkPainter : IDisposable
     public static double Lead = 0.025;
 
     // The frame in a captured picture: by how many seconds (at track speed 1) it is behind the note at tau; NaN = not seen. Its upper and lower
-    // edge are found by the exact colour right beside the text, where they are straight.
+    // edge are found by the exact colour beside the text (clear of it), where they are still straight.
     public static double Behind(byte[] d, int lane, double tau)
     {
-        if (tau < -0.45 || tau > 0.13) return double.NaN;
+        if (tau < -0.42 || tau > 0.13) return double.NaN;
         var r = Highway.Region; int w = r.X1 - r.X0, n = 0; double sum = 0;
-        double y0 = Highway.Y(tau - 0.09), y1 = Highway.Y(tau + 0.07), lo = 0, hi = 0;
+        double y0 = Highway.Y(tau - 0.12), y1 = Highway.Y(tau + 0.08), lo = 0, hi = 0;       // the frame up to ~90 ms behind or ~60 ms ahead
         for (int i = 0; i < r.Rows; i++)
         {
-            double y = r.Y0 + i * r.Step, h = y - Highway.Horizon; if (y < y0 || y > y1) continue;
-            int x = (int)(Highway.X(lane, y) + 0.047 * h) - r.X0, k = (i * w + x) * 3; bool gold = true;
+            double y = r.Y0 + i * r.Step, h = y - Highway.Horizon; if (y < y0 - 0.034 * h || y > y1 + 0.034 * h) continue;      // + its half height
+            int x = (int)(Highway.X(lane, y) + 0.054 * h) - r.X0, k = (i * w + x) * 3; bool gold = true;
             if (x < 0 || x + 1 >= w) return double.NaN;
             for (int p = 0; p < 2; p++) gold &= Math.Abs(d[k + 3 * p] - Gold.B) < 4 && Math.Abs(d[k + 3 * p + 1] - Gold.G) < 4 && Math.Abs(d[k + 3 * p + 2] - Gold.R) < 4;
             if (!gold) continue;
             if (n++ == 0) lo = y; hi = y; sum += y;
         }
         double mid = (lo + hi) / 2, hm = mid - Highway.Horizon;
-        if (n < 2 || n > 4 || Math.Abs(hi - lo - 0.062 * hm) > 8) return double.NaN;       // both edges, nothing else
+        if (n < 2 || n > 8 || Math.Abs(hi - lo - 0.062 * hm) > 6) return double.NaN;       // both edges (every 2nd row: each is seen), nothing else
         return tau - Highway.Tau(Highway.Horizon + hm / (1 - Up));
     }
 

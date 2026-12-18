@@ -67,11 +67,21 @@ public static class Capture
             }
         }
         string extra = string.Format("\"mode\": \"{2}\", \"lane_vk\": [{0}], \"od_vk\": {1}, ", string.Join(", ", o.LaneVk), o.OdVk, mode);
-        var rec = new Recorder(source, regs, path, clock, 1920, 1080, extra);
+        // the lanes' columns: in the takes songs are learned from (dense lifts); a test or a plan run with chosen strips has none
+        SetHighway();
+        var rec = new Recorder(source, regs, path, clock, 1920, 1080, extra, names.Length == 0 && (mode == "auto" || mode == "learn"));
         rec.RingRegion = Array.Find(regs, r => r.Name == "rings");
         rec.RingX = Ints(Cfg["ring_x"]); rec.RingHue = Ints(Cfg["ring_hue"]);
         rec.RingHalf = (int)Num(Cfg, "ring_half_width"); rec.MinRings = (int)Num(Cfg, "min_rings");
         return rec;
+    }
+
+    // the highway's perspective (Highway.cs)
+    static void SetHighway()
+    {
+        var v = (Dictionary<string, object>)Cfg["highway_view"];
+        Highway.Horizon = Num(v, "horizon"); Highway.A = Num(v, "a"); Highway.Scan = (int)Num(Cfg, "scan_y"); Highway.RingRow = (int)Num(Cfg, "ring_y");
+        Highway.Far = Nums(v["lanes_scan"]); Highway.Near = Nums(v["lanes_ring"]);
     }
 
     // a capture file that plays the screen (tests)
@@ -91,9 +101,6 @@ public static class Capture
         foreach (var l in (IEnumerable)Cfg["lanes"]) laneX.Add(Array.ConvertAll(Ints(l), x => x - scan.X0));
         var live = new LiveOnsets(laneX.ToArray(), Num(Cfg, "hi_threshold"), Num(Cfg, "lo_threshold"), Num(Cfg, "fall_fraction"), Num(Cfg, "signal_mix"));
         rec.Live = live; rec.LiveRegion = scan.Id;
-        var v = (Dictionary<string, object>)Cfg["highway_view"];
-        Highway.Horizon = Num(v, "horizon"); Highway.A = Num(v, "a"); Highway.Scan = (int)Num(Cfg, "scan_y"); Highway.RingRow = (int)Num(Cfg, "ring_y");
-        Highway.Far = Nums(v["lanes_scan"]); Highway.Near = Nums(v["lanes_ring"]);
         if (OdOverlay.Marks) rec.Lanes = Highway.Region;
         OdOverlay.Cap = rec; OdOverlay.Live = live; OdOverlay.TravelS = travel; OdOverlay.NewTravelS = double.NaN;
     }

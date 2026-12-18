@@ -209,8 +209,7 @@ public class MainForm : Form
         }
         if (Analyses.Running != "" && !quitting && (st == "Waiting" || st == "" && problem == ""))
         {
-            int s = (int)(OdOverlay.Clock.Elapsed.TotalSeconds - Analyses.StartedT);
-            more = string.Format("Analysing a song ... {0}:{1:00}\nYou can go on playing.", s / 60, s % 60);
+            more = string.Format("Analysing a song ... {0} %\nYou can go on playing.", Analyses.Percent);
         }
         bool later = restart && st != "Waiting", say = settingsPage.Visible && note != "" && !(later && note == "Saved.");
         if (later) more = "The new settings apply after this song.";

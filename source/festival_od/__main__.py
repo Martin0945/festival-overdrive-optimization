@@ -207,7 +207,7 @@ def run_song(a):
             warnings.append("WARNING: the song was left from the pause menu before its end (no results screen): "
                             "the chart holds only the notes up to there.")
             why_not.append("the song was left before its end")
-    travel = measure_travel(a, cfg, events)
+    travel = measure_travel(a, cfg, events, trusted=not any(w.startswith("WARNING") for w in warnings))
     if travel:
         summary.append(travel)
     # ok = the note count matches the results screen (up to MISSING_OK notes may be missing: two notes close together
@@ -366,7 +366,7 @@ def tidy_captures(a, plan, good):
     return (CAPTURES + ", ".join(names) if names else None), msg
 
 
-def measure_travel(a, cfg, events, min_presses=30, min_share=0.5):
+def measure_travel(a, cfg, events, min_presses=30, min_share=0.5, trusted=True):
     """Live capture with key presses: the note travel scan row -> hit line for the overlay's screen sync, saved to
     songs/settings.json (the overlay reads it there). At least min_share of the presses must match: presses without any
     relation to the notes still match 6-16 % at some travel. -> a summary line, or None."""
@@ -381,6 +381,9 @@ def measure_travel(a, cfg, events, min_presses=30, min_share=0.5):
     total = sum(1 for _, vk, down in src.keys if down and vk in lane_vk)
     if off is None or n < max(min_presses, min_share * total):
         return f"Key presses: only {n} of {total} matched the notes, the note travel for the screen sync is not measured."
+    if not trusted:      # notes missing or a phrase lost: presses pair with the wrong notes (Imperial March: 316 -> 334 ms)
+        return (f"Key presses: {n} matched; a note is pressed {off * 1000:.0f} ms after it crosses the scan row "
+                f"(not saved: the take has warnings)")
     if src.header.get("mode") != "learn":
         # a run with a plan (overlay --log) follows the overlay's cues; captures before v0.6's shared clock even had
         # the keys on another clock. Only a --learn take sets the travel every song uses.

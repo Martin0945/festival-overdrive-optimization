@@ -93,6 +93,7 @@ public static class Analyses
     public static Action<string, string> Done;       // (file, the JSON of the RESULT line or null): the overlay
     public static event Action<string, string> Finished;      // the same for others; after Done, on the analysis thread
     public static volatile string Running = ""; public static double StartedT; public static int Pending;
+    public static volatile int Percent;              // how far the running analysis is (reading the frames is ~80 % of its time)
     class Job { public string File; public string[] More; }
     static readonly BlockingCollection<Job> queue = new BlockingCollection<Job>();
     static Thread worker;
@@ -121,15 +122,23 @@ public static class Analyses
     // one analysis on the caller's thread -> the JSON of the RESULT line or null
     public static string Run(string file, params string[] more)
     {
-        Running = Path.GetFileName(file); StartedT = OdOverlay.Clock.Elapsed.TotalSeconds;
+        Percent = 0; Running = Path.GetFileName(file); StartedT = OdOverlay.Clock.Elapsed.TotalSeconds;
         Log.Line(); Log.Line("Analysing " + file + " ...");
         var args = new List<string> { Path.GetFullPath(file) };
         args.AddRange(more); args.Add("--out-dir"); args.Add(Path.GetFullPath(OutDir));
         string result = null;
         Analyser.Find().Run("festival_od", args, line =>
         {
+            var m = Regex.Match(line, @"^\s*(\d+)/(\d+) frames$");
             if (line.StartsWith("RESULT ")) result = line.Substring(7);
-            else if (!Regex.IsMatch(line, @"^\s*\d+/\d+ frames$") && !line.StartsWith("  lane ")) Log.Line(line);
+            else if (m.Success) Percent = Math.Max(Percent, 3 + 79 * int.Parse(m.Groups[1].Value) / Math.Max(1, int.Parse(m.Groups[2].Value)));
+            else
+            {   // shares of the time (Cheap Thrills, 121 s with Python): start 2 %, frames 80 %, beats 1 %, HUD text 9 %, notes and plans 6 %
+                int at = Regex.IsMatch(line, @"^\d+ frames, ") ? 82 : line.StartsWith("Beat grid") ? 83 : line.StartsWith("Song: ") ? 92
+                    : line.StartsWith("Base score") ? 99 : 0;
+                Percent = Math.Max(Percent, at);
+                if (!line.StartsWith("  lane ")) Log.Line(line);
+            }
         });
         return result;
     }

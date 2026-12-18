@@ -208,6 +208,7 @@ public class OdOverlay : Form
             {
                 bool down = (GetAsyncKeyState(vks[i]) & 0x8000) != 0;
                 if (down && !prev[i]) OnPress(vks[i], sw.Elapsed.TotalSeconds);
+                else if (!down && prev[i] && Cap != null && i < laneVk.Length) Cap.Key(sw.Elapsed.TotalSeconds, vks[i], false);   // a lift can be played by letting go
                 prev[i] = down;
             }
             if (Sound) PlayCues();
@@ -694,13 +695,14 @@ public class OdOverlay : Form
         f.AutoClosing();
         Cap.Stop();
         if (MarkLog != "") File.WriteAllText(MarkLog, f.markLog.ToString());
-        if (Marks) Log.Line(string.Format(CultureInfo.InvariantCulture, "The frame is drawn {0:0} ms ahead.", MarkPainter.Lead * 1000));
+        if (Marks) Log.Line(string.Format(CultureInfo.InvariantCulture, "The frame is drawn {0:0} ms ahead (seen in {1} pictures). Following the notes: {2:0.00} ms per picture, at most {3:0.0} ms.", MarkPainter.Lead * 1000, f.behind.Count, f.trackMs / Math.Max(1, f.trackN), f.trackMax));
     }
 
     // ---------------------------------------------------------------- the marks on the highway (Highway.cs)
     public static bool Marks = true; public static string MarkLog = ""; public static double RestartAt = -1;      // tests
     readonly NoteTracker track = new NoteTracker(); SongPlan tracked; readonly StringBuilder markLog = new StringBuilder("t,tau,lane,late,target_late,sees,speed\n");
     readonly List<double> behind = new List<double>();       // the frame against the note in the captured pictures, for the log
+    double trackMs, trackMax; int trackN;          // what following the notes costs per picture, for the report
     static int leadSeen;                     // pictures the lead was measured in since the program started
     const double TravelAt1 = 0.309;          // the measured note travel at track speed 1 (only the first guess of the speed)
 
@@ -711,18 +713,19 @@ public class OdOverlay : Form
     {
         if (!Marks || !ScreenSync || Cap == null || Cap.Lanes == null) return;
         Cap.LanesOn = () => state == Fixed || state == Listening || state == Advice;
-        var src = Cap.Source as FcapReplay; MarkPainter test = null; var delay = new Queue<Marks>();       // a test screen shows our picture two frames late
+        var src = Cap.Source as FcapReplay; MarkPainter test = null; var delay = new Queue<KeyValuePair<double, Marks>>();       // a test screen shows our picture 33 ms late
         if (src != null && SyncOcr) { test = new MarkPainter(odName); src.Over = test.Over; }
         else MarkPainter.Run(odName, () => sw.Elapsed.TotalSeconds, LookAt, () => running);
         Cap.OnLanes = (t, d) =>
         {
-            lock (lk)
+            long c0 = Stopwatch.GetTimestamp();
+            try { lock (lk)
             {
                 if (!track.Look(d)) return;
                 if (!Marking) tracked = null;
                 else
                 {
-                    if (tracked != plan) { tracked = plan; behind.Clear(); track.Reset(TravelAt1 / TravelS); }
+                    if (tracked != plan) { tracked = plan; behind.Clear(); trackMs = trackMax = 0; trackN = 0; track.Reset(TravelAt1 / TravelS); }
                     int k = Target(t), aim = k < 0 || (aHold != null && k < aHold.Length && aHold[k]) ? -1 : Array.BinarySearch(nt, aNextT[k]);
                     track.Follow(t, nt, t0 + corr - TravelS, noteMask, Math.Max(-1, aim));
                     if (track.Sees)
@@ -731,10 +734,17 @@ public class OdOverlay : Form
                         if (!double.IsNaN(b)) { MarkPainter.Lead = Math.Max(0, Math.Min(0.08, MarkPainter.Lead + (leadSeen++ < 30 ? 0.15 : 0.05) * b)); behind.Add(b); }
                     }
                 }
+            } }
+            finally
+            {
+                double ms = (Stopwatch.GetTimestamp() - c0) * 1000.0 / Stopwatch.Frequency;
+                trackMs += ms; trackN++; if (ms > trackMax) trackMax = ms;
             }
             if (test == null) return;
-            delay.Enqueue(LookAt(t + MarkPainter.Lead)); if (delay.Count < 2) return;
-            var m = delay.Dequeue(); test.Draw(m);
+            delay.Enqueue(new KeyValuePair<double, Marks>(t, LookAt(t + MarkPainter.Lead)));
+            if (t - delay.Peek().Key < 0.0167 - 1e-4) return;          // + the next picture = 33 ms
+            Marks m = delay.Dequeue().Value; while (delay.Count > 0 && t - delay.Peek().Key >= 0.0167 - 1e-4) m = delay.Dequeue().Value;
+            test.Draw(m);
             if (MarkLog != "" && !double.IsNaN(m.Tau))
                 markLog.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0:0.0000},{1:0.0000},{2},{3:0.0000},{4:0.0000},{5},{6:0.000}",
                     t + 1 / 60.0 - TimeShift, m.Tau, m.Lane, track.Late, track.TargetLate, track.Sees ? 1 : 0, track.Speed));
@@ -783,7 +793,7 @@ public class OdOverlay : Form
     {
         double nowC = sw.Elapsed.TotalSeconds;
         Func<string, string, string> c = (full, small) => Compact ? small : full;      // the small window holds ~28 characters
-        string busy = Analyses.Running != "" ? c("analysing the last song ", "analysing ") + Mmss(nowC - Analyses.StartedT) : "";
+        string busy = Analyses.Running != "" ? c("analysing the last song ", "analysing ") + Analyses.Percent + " %" : "";
         if (state == Waiting)
         {
             Txt(g, "Waiting for a song", Mid, Color.White, 12, 8);
@@ -1010,6 +1020,7 @@ public class OdOverlay : Form
                 timing += string.Format(CultureInfo.InvariantCulture, "The frame vs the note on the screen: median {0:+0;-0} ms (+ = behind), 10-90 % {1:+0;-0} to {2:+0;-0} ms over {3} pictures, drawn {4:0} ms ahead\n",
                     v[v.Count / 2] * 1000, v[v.Count / 10] * 1000, v[v.Count * 9 / 10] * 1000, v.Count, MarkPainter.Lead * 1000);
             }
+            if (trackN > 0) timing += string.Format(CultureInfo.InvariantCulture, "Following the notes: {0:0.00} ms per picture, at most {1:0.0} ms, {2} pictures\n", trackMs / trackN, trackMax, trackN);
             var presses = new List<KeyValuePair<double, int>>();        // song time, lane (-1 = OD key)
             foreach (var kv in log)
                 presses.Add(new KeyValuePair<double, int>(kv.Key - t0 - corr, kv.Value == "OD" ? -1 : kv.Value[4] - '0'));

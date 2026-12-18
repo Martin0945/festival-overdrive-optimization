@@ -491,7 +491,8 @@ public class Recorder
     public long BytesIn; public string LastError = "";
     public volatile int Rings = -1;
     public LiveOnsets Live; public int LiveRegion = -1;      // screen sync: notes found live in this region
-    public CapRegion Lanes; public Action<double, byte[]> OnLanes; public Func<bool> LanesOn; byte[] laneBuf;   // the whole lanes, live only (Highway.cs)
+    public CapRegion Lanes; public Action<double, byte[]> OnLanes; public Func<bool> LanesOn; byte[] laneBuf;   // the whole lanes (Highway.cs)
+    readonly bool saveLanes;       // takes keep the lanes' columns (Highway.Saved) while the highway is on
     public bool NoDrop;            // a replay faster than real time: wait for the writer instead of dropping strips
     public bool Seen { get { return seen; } }
     public string Method { get { return src.Method; } }
@@ -518,9 +519,10 @@ public class Recorder
 
     // extra: more header fields, e.g. "\"lane_vk\": [68, 70], \"od_vk\": 32, " (with the trailing comma);
     // path null = the automatic mode (takes are opened by Watch)
-    public Recorder(IScreenSource source, CapRegion[] regs, string path, Stopwatch clock, int width, int height, string extra)
+    public Recorder(IScreenSource source, CapRegion[] regs, string path, Stopwatch clock, int width, int height, string extra, bool lanes = false)
     {
         src = source; regions = regs; sw = clock; firstPath = path; game = source is FcapReplay ? null : new GameWindow();
+        saveLanes = lanes; if (lanes) Lanes = Highway.Region;
         var sb = new StringBuilder("{\"format\": \"fodcap\", \"version\": 1, \"width\": " + width + ", \"height\": " + height
             + ", \"method\": \"" + source.Method + "\", " + (extra ?? "") + "\"regions\": [");
         for (int i = 0; i < regs.Length; i++)
@@ -532,6 +534,7 @@ public class Recorder
             else if (r.Name == "results") ResultsRegion = r; else if (r.Name == "pause_bar") PauseBarRegion = r;
             else if (r.Name == "pause_tab") PauseTabRegion = r;
         }
+        if (lanes) { var s = Highway.Saved; sb.Append(", {\"id\": " + s.Id + ", \"name\": \"" + s.Name + "\", \"y0\": 0, \"y1\": 1, \"x0\": 0, \"x1\": " + s.X1 + ", \"step\": 1}"); }
         sb.Append("]}\n");
         head = Encoding.UTF8.GetBytes(sb.ToString());
         if (!string.IsNullOrEmpty(path)) BeginTake(path);     // the file exists as soon as the recorder does
@@ -668,10 +671,18 @@ public class Recorder
                     r.Last = t; r.Count++;
                     Add(b);
                 }
-                if (Lanes != null && OnLanes != null && LanesOn())
+                bool track = OnLanes != null && LanesOn(), save = saveLanes && rec && on;
+                if (Lanes != null && (track || save))
                 {
                     if (laneBuf == null) laneBuf = new byte[Lanes.Bytes];
-                    src.Read(Lanes, laneBuf); OnLanes(t, laneBuf);
+                    src.Read(Lanes, laneBuf);
+                    if (track) OnLanes(t, laneBuf);
+                    if (save)
+                    {
+                        var b = new byte[9 + Highway.Saved.Bytes];
+                        b[0] = (byte)Highway.Saved.Id; BitConverter.GetBytes(t).CopyTo(b, 1);
+                        Highway.Pack(laneBuf, b, 9); Add(b);
+                    }
                 }
             }
             catch (Exception e) { Errors++; LastError = e.Message; }
@@ -848,15 +859,26 @@ public class FcapReplay : IScreenSource
 
     void Strip(CapRegion r, byte[] dst)
     {
-        List<double> ts;
-        if (r == Highway.Region && times.TryGetValue(r.Id, out ts) && size[r.Id] == r.Rows * 5 * Highway.Px * 3)
-        {   // the file (tofcap.py --lanes) holds only the columns
-            Array.Clear(dst, 0, dst.Length); int q = cur[r.Id], w = r.X1 - r.X0, n = Highway.Px * 3;
+        List<double> ts = null;
+        int n = Highway.Px * 3, parts = r == Highway.Region && times.TryGetValue(r.Id, out ts) ? size[r.Id] == r.Rows * 5 * n ? 1
+            : size[r.Id] == Highway.Saved.Bytes ? 2 : 0 : 0;
+        if (parts > 0)
+        {   // the file holds only the columns: the tracker's (tofcap.py --lanes before 2026-12-18), or Highway.Saved (their means, the centres)
+            Array.Clear(dst, 0, dst.Length); int q = cur[r.Id], w = r.X1 - r.X0;
             while (q + 1 < ts.Count && ts[q + 1] <= now + 1e-9) q++;
-            cur[r.Id] = q; if (q < 0) return;
+            cur[r.Id] = q; if (q < 0 || now - ts[q] > 0.1) return;     // the takes keep them only while the highway is on
             for (int i = 0; i < r.Rows; i++)
+            {
+                int y = r.Y0 + i * r.Step;
                 for (int l = 0; l < 5; l++)
-                    Buffer.BlockCopy(raw, offs[r.Id][q] + (i * 5 + l) * n, dst, (i * w + (int)Highway.Column(l, r.Y0 + i * r.Step) - 1 - r.X0) * 3, n);
+                {
+                    int at = offs[r.Id][q] + (i * 5 + l) * (parts == 1 ? n : 6), c = (i * w + (int)Highway.Column(l, y) - 1 - r.X0) * 3;
+                    if (parts == 1) { Buffer.BlockCopy(raw, at, dst, c, n); continue; }
+                    for (int p = 0; p < Highway.Px; p++) Buffer.BlockCopy(raw, at, dst, c + 3 * p, 3);       // the mean in all Px pixels
+                    c = (i * w + Highway.Centre(l, y) - r.X0) * 3;
+                    for (int p = 0; p < Highway.Px; p++) Buffer.BlockCopy(raw, at + 3, dst, c + 3 * p, 3);
+                }
+            }
             return;
         }
         if (!times.TryGetValue(r.Id, out ts) || size[r.Id] != dst.Length) { Array.Clear(dst, 0, dst.Length); return; }

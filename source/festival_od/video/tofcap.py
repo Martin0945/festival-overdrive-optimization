@@ -14,17 +14,21 @@ from ..runtime import resource_dir, setup_output
 from .signals import VideoConfig, frame_state
 from .source import FcapWriter, VideoSource, crop_region
 
-LANES = {"id": 9, "name": "lanes", "y0": 0, "y1": 1, "x0": 0, "x1": 86 * 5 * 3, "step": 1}     # --lanes: what app/Highway.cs reads
+LANES = {"id": 9, "name": "lanes", "y0": 0, "y1": 1, "x0": 0, "x1": 172 * 5 * 2, "step": 1}     # --lanes: app/Highway.cs Saved
 
 
 def lane_columns(frame, cfg: VideoConfig):
-    """The thin columns of the five lanes the overlay follows the notes in (Highway.Column): rows 450, 454, ... x 5 lanes x 3 px."""
+    """The lanes' columns as a take keeps them (Highway.Saved): rows 450, 452, ... x 5 lanes x (the mean of 3 px of the column the
+    overlay follows the notes in, the mean of 3 px at the lane's centre)."""
     v = cfg.highway_view
     out = np.empty((1, LANES["x1"], 3), np.uint8)
-    for i, y in enumerate(range(450, 794, 4)):
+    for i, y in enumerate(range(450, 794, 2)):
         for k, (far, near) in enumerate(zip(v["lanes_scan"], v["lanes_ring"])):
-            x = int(far + (near - far) * (y - cfg.scan_y) / (cfg.ring_y - cfg.scan_y) - 0.052 * (y - v["horizon"])) - 1
-            out[0, (i * 5 + k) * 3:(i * 5 + k) * 3 + 3] = frame[y, x:x + 3]
+            c = far + (near - far) * (y - cfg.scan_y) / (cfg.ring_y - cfg.scan_y)
+            x = int(c - 0.052 * (y - v["horizon"])) - 1
+            at = (i * 5 + k) * 2
+            out[0, at] = (frame[y, x:x + 3].astype(np.int32).sum(0) + 1) // 3
+            out[0, at + 1] = (frame[y, int(c) - 1:int(c) + 2].astype(np.int32).sum(0) + 1) // 3
     return out
 
 

@@ -168,17 +168,23 @@ class FcapSource:
             for i, y in enumerate(range(r["y0"], r["y1"], step)):
                 canvas[y:min(y + step, r["y1"]), r["x0"]:r["x1"]] = d[i]
 
+    def screen(self) -> List[int]:
+        """Regions that are parts of the screen picture ("lanes" = the lanes' columns, packed: app/Highway.cs Saved)."""
+        return [rid for rid, r in self.regions.items() if r["name"] != "lanes"]
+
     def frames(self, start_s: float = 0.0, end_s: Optional[float] = None) -> Iterator[Tuple[float, np.ndarray]]:
         """(time, frame) for every captured screen frame in [start_s, end_s]; the frame is ONE canvas updated in
         place (copy it to keep it). Regions recorded more rarely keep their latest record."""
         canvas = np.zeros((self.height, self.width, 3), np.uint8)
         clock = self.times[self.clock]
         nxt = {rid: 0 for rid in self.regions}
+        screen = self.screen()
         for i in range(bisect.bisect_left(clock, start_s - 1e-9), len(clock)):
             t = clock[i]
             if end_s is not None and t > end_s:
                 break
-            for rid, ts in self.times.items():
+            for rid in screen:
+                ts = self.times[rid]
                 k = nxt[rid]
                 while k < len(ts) and ts[k] <= t + 1e-9:
                     k += 1
@@ -192,7 +198,8 @@ class FcapSource:
         if t > self.duration + 1e-9:
             return None
         canvas = np.zeros((self.height, self.width, 3), np.uint8)
-        for rid, ts in self.times.items():
+        for rid in self.screen():
+            ts = self.times[rid]
             k = bisect.bisect_right(ts, t + 1e-9)
             if k:
                 self._paste(canvas, rid, k - 1)

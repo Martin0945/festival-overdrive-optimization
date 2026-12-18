@@ -106,6 +106,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
 - A hold counts as one note for the streak; hold points are added.
 - Every note of a chord scores and counts separately (`chord_notes_separate`, verified on Beanie).
 - Perfect/Good is not distinguished (user's choice).
+- A lift note (triangle) is played by pressing OR by releasing its lane key (user, 2026-12-18).
 
 ## Rules – CALIBRATED (not verified)
 `config.json`: note_points 34.49, sustain_points_per_beat 24.70, min_sustain_beats 0 (a 1-beat minimum gave 11 %
@@ -259,6 +260,9 @@ changes measure numbers.
 - **Only the game's window is read** (`GameWindow`, user's choice 2026-12-17: after a song the log and the take held pieces of the
   desktop): the window under the highway when the rings appear is the game; a text strip with another window over one of 3 points is black
   for the OCR and not recorded, after the song nothing is recorded then (0.3 s after the return it goes on). Replays have no window check.
+- While analysing, the overlay and the main window show **percent** (user, 2026-12-18): `read_colors` prints "i/N frames" every 150
+  frames, `Analyses.Percent` maps them to 3-82 % and the later log lines to 83/92/99 % (Cheap Thrills: 121 s with Python, 88 s packed;
+  the frames are 80-85 % of it and grow evenly). Several merged takes read one file after another: it stays at 82 % for the others.
 - The results strip is recorded every 2 s: STATS must stay open for a few seconds (the window says "reading the
   results ..." and goes back to Waiting when it has them).
 - Captures made before v0.7 hold the HUD text only while the highway is on: replayed, their song "ends" at the
@@ -266,6 +270,16 @@ changes measure numbers.
 - First song learned in game (Congratulations, 2026-12-14, 102 fps): 590 notes, the game 591. The missing one:
   two notes in one lane ~70 ms apart (lane 4, 99.1 s) overlap on the scan row and make one pulse; the player's
   two presses hit both. Not fixed (1 note in 591).
+- **Dense lifts (Imperial March, Lead, 2026-12-18): 964 of 1033 notes.** Groups of 4-6 notes in one lane within ~0.4 s, which the player
+  played with 2 presses (min. 131 ms apart, the keys are polled every ms): most likely note, lift, note, lift, the lifts released. The scan
+  row sees ~3 of them per group; 60 presses had no note in their lane (most at 2:00-2:20 and the last 20 s). Only 39 lifts were found.
+  Key releases are recorded since then: a release (or press) with no note in its lane marks a missed lift. A second take (F8) had
+  925 notes and paired with the first one only 86 %: the scan row is not enough there (note and lift ~0.1 s apart merge into one
+  ragged pulse). So learned takes (`auto` / `learn`) keep the **lanes' columns** since 2026-12-18 (`Highway.Saved`, region `lanes`,
+  while the highway is on): per row y 450, 452 ... 792 and lane the mean of the tracker's 3 px column and of 3 px at the lane's centre
+  (a lift's triangle is only there), ~30-40 MB more per song. Python skips the region in the picture (`FcapSource.screen`), a replay
+  puts it back for the tracker; nothing reads it for notes yet (next step: notes from the whole highway, the dense parts first).
+  NOT fixed yet. The note travel is no longer saved from a take with a WARNING (these two moved it 316 -> 334 ms; set back to 0.316).
 - Not handled: learning from a run with Overdrive. Measured on the Alien Boy plan run against the video: 13 of
   the 14 missing notes are inside Overdrive windows, all in the outer lanes; glowing notes are paler there
   (whiteness 0.78 → 0.42, 4 read as not glowing); the bar check is void because the bar drains. Also not
@@ -295,7 +309,14 @@ changes measure numbers.
 - Off: the setting "On the highway", `--no-marks`. Test: `tofcap --lanes` captures, `--replay FILE --fast --mark-log CSV` (the frame is painted
   into the replayed screen two pictures late). Alien Boy and 4 Raws (14 activations): frame vs note median 2.5-3 px, 99 % under 13 px.
 - In game (2026-12-17, Alien Boy and Fat Lip): median 0 ms off the note, 10-90 % within -12..+17 ms, drawn 21-24 ms ahead; the user is content.
-- NOT checked: the game's fps with it, speed 2 from a real picture.
+- Other frame rates (2026-12-18; the game ran at 99-104 fps in some earlier runs on the 60 Hz monitor, the frame was only tried at ~60):
+  `Smooth`, the fading of `Late` and the target's own part count in time, not pictures (tuned at 60/s). The columns are read every 2nd
+  row (`Region.Step` 2, was 4): with every 4th row both frame edges were seen in a third of the pictures, at 30/s never. `Behind`
+  looks up to ~90 ms behind and ~60 ms ahead, in a column at 0.054 x (y - horizon) beside the note (clear of the text). Test: the
+  videos' captures halved to 30/s (test screen 33 ms late): lead 65-67 ms (right: 66), 5-6 px off the note (was 10); at 60/s
+  unchanged (2.5-3 px). Real screen without the game: seen in 124 pictures of 4 s (was 46), rest +-2 ms. Following the notes costs
+  0.11-0.19 ms per picture, at most ~7 ms (the report: "Following the notes: ..."). NOT tried: a game above 60 fps with the frame.
+- NOT checked: the game's fps with the frame, speed 2 from a real picture.
 
 ## Overlay
 Sync from the screen (default when DXGI works and the screen is 1920×1080): the first live note sets the clock
@@ -307,5 +328,5 @@ run (false onset 3/8/25 s early, screen notes only after 10 s, keys only): song 
 sync: first D/F/J/K/L press after F8, then the clock offset (±0.5 s) where most of the last 24 presses hit a note in
 the same lane (60 ms). Overlay windows stay off the captured strips (hiding them from the capture with `SetWindowDisplayAffinity` cut the
 capture to 5 fps in game). DXGI raises the GPU scheduling priority like OBS (in-game capture was 17-30 fps without). `--compact`, `--log` (press log next to the JSON, its last line names the plan file), `--replay-log` (uses that plan; a log without it = best), `--demo-at/--demo-shot` (test
-without the game), audio count-in options. The game must run in Windowed Fullscreen. Lifts played by releasing a key
-are not logged.
+without the game), audio count-in options. The game must run in Windowed Fullscreen. Key releases are recorded in the takes
+(since 2026-12-18; `--learn` always did), the overlay's own press log has presses only.

@@ -29,7 +29,7 @@ def read_colors(path: str, cfg: VideoConfig, start_s: float = 0.0, end_s: Option
         states.append(frame_state(frame, cfg))
         profs.append(sample_profile(frame, cfg))
         black.append(float(np.max(n)) < 12)      # the highway drawn black for a frame (all lanes ~1/1/1)
-        if progress and src.frame_count and i % 600 == 0:
+        if progress and src.frame_count and i % 150 == 0:       # the application shows it as a percentage
             print(f"  {i}/{src.frame_count} frames", flush=True)
     src.close()
     if not cols:
