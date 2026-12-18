@@ -33,6 +33,39 @@ public class SongPlan
         return m == 0 ? 1 : m;
     }
 
+    public Dictionary<string, object> Chart;    // what the overlay needs to re-plan after a miss (Replan.cs); null = an older plan
+
+    // the activations as overlay.json writes them (dicts: target, lo, hi, end, spb, prev, next, hold)
+    public void SetActs(object[] acts)
+    {
+        if (acts == null) acts = new object[0];
+        int m = acts.Length;
+        T = new double[m]; Lo = new double[m]; Hi = new double[m]; PrevT = new double[m]; NextT = new double[m];
+        End = new double[m]; Spb = new double[m]; PrevL = new int[m]; NextL = new int[m]; Hold = new bool[m];
+        for (int i = 0; i < m; i++)
+        {
+            var a = (Dictionary<string, object>)acts[i];
+            Func<string, object> get = k => { object v; return a.TryGetValue(k, out v) ? v : null; };
+            T[i] = D(get("target")); Lo[i] = D(get("lo")); Hi[i] = D(get("hi")); End[i] = D(get("end")); Spb[i] = D(get("spb"));
+            PrevT[i] = D(At(get("prev"), 0)); PrevL[i] = Lane(At(get("prev"), 1));
+            NextT[i] = D(At(get("next"), 0)); NextL[i] = Lane(At(get("next"), 1));
+            Hold[i] = get("hold") is bool && (bool)get("hold");
+        }
+    }
+
+    // a copy with the activations k < keep of this plan, then `acts` (a re-plan from the moment of a miss)
+    public SongPlan WithActs(int keep, object[] acts)
+    {
+        var later = new SongPlan(); later.SetActs(acts);
+        var p = (SongPlan)MemberwiseClone();
+        Func<double[], double[], double[]> cd = (a, b) => { var r = new double[keep + b.Length]; Array.Copy(a, r, keep); Array.Copy(b, 0, r, keep, b.Length); return r; };
+        Func<int[], int[], int[]> ci = (a, b) => { var r = new int[keep + b.Length]; Array.Copy(a, r, keep); Array.Copy(b, 0, r, keep, b.Length); return r; };
+        p.T = cd(T, later.T); p.Lo = cd(Lo, later.Lo); p.Hi = cd(Hi, later.Hi); p.PrevT = cd(PrevT, later.PrevT); p.NextT = cd(NextT, later.NextT);
+        p.End = cd(End, later.End); p.Spb = cd(Spb, later.Spb); p.PrevL = ci(PrevL, later.PrevL); p.NextL = ci(NextL, later.NextL);
+        p.Hold = new bool[keep + later.Hold.Length]; Array.Copy(Hold, p.Hold, keep); Array.Copy(later.Hold, 0, p.Hold, keep, later.Hold.Length);
+        return p;
+    }
+
     public static SongPlan Load(string file)
     {
         var d = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(File.ReadAllText(file, Encoding.UTF8));
@@ -58,19 +91,8 @@ public class SongPlan
         int n = notes.Length;
         p.NoteT = new double[n]; p.NoteL = new int[n]; p.NoteMask = new int[n];
         for (int i = 0; i < n; i++) { p.NoteT[i] = D(At(notes[i], 0)); p.NoteL[i] = Lane(At(notes[i], 1)); p.NoteMask[i] = Mask(At(notes[i], 1)); }
-        var acts = d.TryGetValue("activations", out o) ? o as object[] : null; if (acts == null) acts = new object[0];
-        int m = acts.Length;
-        p.T = new double[m]; p.Lo = new double[m]; p.Hi = new double[m]; p.PrevT = new double[m]; p.NextT = new double[m];
-        p.End = new double[m]; p.Spb = new double[m]; p.PrevL = new int[m]; p.NextL = new int[m]; p.Hold = new bool[m];
-        for (int i = 0; i < m; i++)
-        {
-            var a = (Dictionary<string, object>)acts[i];
-            Func<string, object> get = k => { object v; return a.TryGetValue(k, out v) ? v : null; };
-            p.T[i] = D(get("target")); p.Lo[i] = D(get("lo")); p.Hi[i] = D(get("hi")); p.End[i] = D(get("end")); p.Spb[i] = D(get("spb"));
-            p.PrevT[i] = D(At(get("prev"), 0)); p.PrevL[i] = Lane(At(get("prev"), 1));
-            p.NextT[i] = D(At(get("next"), 0)); p.NextL[i] = Lane(At(get("next"), 1));
-            p.Hold[i] = get("hold") is bool && (bool)get("hold");
-        }
+        p.SetActs(d.TryGetValue("activations", out o) ? o as object[] : null);
+        p.Chart = d.TryGetValue("chart", out o) ? o as Dictionary<string, object> : null;
         var ph = d.TryGetValue("phrases", out o) ? o as object[] : null;
         if (ph != null) { p.Phrases = new double[ph.Length][]; for (int i = 0; i < ph.Length; i++) p.Phrases[i] = new[] { D(At(ph[i], 0)), D(At(ph[i], 1)) }; }
         var lost = d.TryGetValue("lost", out o) ? o as object[] : null;

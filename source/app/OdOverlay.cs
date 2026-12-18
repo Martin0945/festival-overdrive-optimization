@@ -83,6 +83,7 @@ public class OdOverlay : Form
         if (plan != null) f.SetPlan(plan, true);
         var th = new Thread(f.Poll); th.IsBackground = true; th.Priority = ThreadPriority.Highest; th.Start();
         if (ScreenSync) Live.OnNote = f.OnScreenNote;
+        f.WireRing();
         f.WireMarks();
         if (plan == null) { f.WireAuto(); Cap.Start(); }
         if (DemoAt >= 0)
@@ -102,7 +103,7 @@ public class OdOverlay : Form
         }
         if (ReplaySrc != null)
         {   // test (--replay FILE): a picture of the window 1.5 s into every state (--shot BASE), close at the file's end
-            int was = -2; double since = 0; bool done = false;
+            int was = -2; double since = 0, shotA = double.NaN, shotB = double.NaN; bool done = false;
             var rp = new System.Windows.Forms.Timer(); rp.Interval = 100;
             rp.Tick += (s, e) => {
                 int st = f.state; double now = f.sw.Elapsed.TotalSeconds;
@@ -114,6 +115,21 @@ public class OdOverlay : Form
                     {
                         f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
                         bmp.Save(DemoShot + "_" + (int)(now - TimeShift) + "s_" + new[] { "waiting", "listening", "advice", "learning", "after" }[st] + ".png");
+                    }
+                }
+                double ch = f.changedS;          // and one 1 s after every new plan, and 4 s after (the badge, then the dot)
+                if (DemoShot != "" && !double.IsNaN(ch) && !double.IsNaN(f.t0))
+                {
+                    double age = f.Now() - ch;
+                    string tag = age >= 1.0 && shotA != ch ? "newplan" : age >= 4.0 && shotB != ch ? "newplan_later" : null;
+                    if (tag != null)
+                    {
+                        if (tag == "newplan") shotA = ch; else shotB = ch;
+                        using (var bmp = new Bitmap(f.Width, f.Height))
+                        {
+                            f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                            bmp.Save(DemoShot + "_" + (int)(now - TimeShift) + "s_" + tag + ".png");
+                        }
                     }
                 }
                 if (ReplaySrc.Ended) { rp.Stop(); f.Close(); }
@@ -164,9 +180,21 @@ public class OdOverlay : Form
         {
             plan = p; nt = p.NoteT; nl = p.NoteL; noteMask = p.NoteMask; aT = p.T; aLo = p.Lo; aHi = p.Hi; aPrevT = p.PrevT; aPrevL = p.PrevL;
             aNextT = p.NextT; aNextL = p.NextL; aEnd = p.End; aSpb = p.Spb; aHold = p.Hold; logDir = p.Dir; planFile = Path.GetFileName(p.JsonFile);
-            t0 = double.NaN; corr = 0; raw.Clear(); hist.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0; locked = false; screenSeen = false;
+            t0 = double.NaN; corr = 0; raw.Clear(); hist.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0; locked = false; screenSeen = false; wrongLock = 0;
+            rp = null; missS = double.NegativeInfinity; barBase = 0; barBaseS = double.NegativeInfinity; barRaw = -1; lostNow.Clear(); misses.Clear(); changes.Clear(); changedS = double.NaN; flawless = p;
+            if (withCues && p.Chart != null)
+                try { rp = Replan.FromJson(p.Chart); }
+                catch (Exception e) { Log.Line("Re-planning off for this song: " + e.Message); }
+            cues = withCues ? BuildCues() : new List<KeyValuePair<double, int>>();
+        }
+    }
+
+    // the count-in clicks of every activation (song time, 0 = click / 1 = accent / 2 = warning)
+    List<KeyValuePair<double, int>> BuildCues()
+    {
+        {
             var list = new List<KeyValuePair<double, int>>();
-            for (int k = 0; withCues && k < aNextT.Length; k++)
+            for (int k = 0; k < aNextT.Length; k++)
             {
                 double sp = (aSpb != null && k < aSpb.Length && aSpb[k] > 0) ? aSpb[k] : 0.38;
                 double step = Math.Max(1, CountEvery) * sp, prevAct = k > 0 ? aNextT[k - 1] + 0.5 : double.NegativeInfinity;
@@ -177,8 +205,141 @@ public class OdOverlay : Form
                 list.Add(new KeyValuePair<double, int>(aNextT[k], 1));
             }
             list.Sort((a, b) => a.Key.CompareTo(b.Key));
-            cues = list;
+            return list;
         }
+    }
+
+    // ---------------------------------------------------------------- v0.10: a new plan after a missed note
+    // The multiplier ring (Ring.cs) shows every miss, 1x included. From that moment the streak is 0, a phrase being played is
+    // lost (all its glowing notes are needed), and the plan is computed again from the real state (Replan.cs, the same DP as
+    // optimizer.py). An activation due in the next KeepS stays as it is: the player is already counting it in.
+    Replan rp; SongPlan flawless; double missS = double.NegativeInfinity, changedS = double.NaN;
+    readonly List<int> lostNow = new List<int>();                      // phrases (0-based) lost by misses in this song
+    readonly List<string> misses = new List<string>(), changes = new List<string>();
+    public const double KeepS = 1.5;
+
+    // the ring changes ~0.49 s after the missed note crossed the scan row (videos: 0.485-0.51), its event comes RingConfirmS later
+    public const double RingAfterScanS = 0.49, RingConfirmS = 0.4;
+
+    void WireRing()
+    {
+        if (Cap == null || Cap.Mult == null) return;
+        var prev = Cap.Mult.OnEvent;
+        Cap.Mult.OnEvent = e => { if (prev != null) prev(e); if (e.Kind == "miss") OnMiss(e.T, e.Level); };
+    }
+
+    void OnMiss(double t, int levelBefore)       // capture thread: t = the frame the ring emptied
+    {
+        lock (lk)
+        {
+            if (state != Advice || plan == null || double.IsNaN(t0) || !locked) return;
+            // song time of the missed note (the overlay's song time = the note at the hit line, TravelS after the scan row)
+            double s = t - t0 - corr - (RingAfterScanS - (double.IsNaN(TravelS) ? 0.31 : TravelS));
+            if (s < (nt.Length > 0 ? nt[0] - 1 : 0) || (nt.Length > 0 && s > nt[nt.Length - 1] + 1)) return;
+            missS = s;
+            int ph = -1;
+            for (int i = 0; i < plan.Phrases.Length; i++)
+                if (plan.Phrases[i][0] - 0.1 <= s && s <= plan.Phrases[i][1] + 0.1) { ph = i; break; }
+            bool newLost = ph >= 0 && !lostNow.Contains(ph);
+            if (newLost) lostNow.Add(ph);
+            misses.Add(string.Format(CultureInfo.InvariantCulture, "{0:0.00} s at {1}x{2}", s, levelBefore, newLost ? " (phrase " + (ph + 1) + " lost)" : ""));
+            Say(t, string.Format(CultureInfo.InvariantCulture, "Missed note at {0:0.00} s ({1}x){2}", s, levelBefore, newLost ? ", phrase " + (ph + 1) + " lost" : ""));
+            if (rp != null) NewPlan(t + RingConfirmS, t + RingConfirmS - t0 - corr);
+        }
+    }
+
+    void NewPlan(double t, double s)          // inside lk: s = song time now
+    {
+        // the activation running now (its OD key was pressed) and the one due within KeepS are kept
+        int keep = 0; double activeUntil = double.NaN, last = double.NegativeInfinity;
+        for (int k = 0; k < aNextT.Length; k++)
+        {
+            bool pressed = false;
+            foreach (var o in odPress) if (Math.Abs(o - aNextT[k]) < 1.5) pressed = true;
+            if (aNextT[k] < s - 0.2 && !pressed) { keep = k + 1; continue; }   // passed without a press: the plan moves on
+            if (aNextT[k] <= s + KeepS) { keep = k + 1; if (pressed || aNextT[k] >= s) { activeUntil = aEnd[k]; last = aEnd[k]; } }
+        }
+        if (!double.IsNaN(activeUntil) && activeUntil <= s) activeUntil = double.NaN;
+        // the bar: read from the screen when it shows a whole quarter (not draining), else the model
+        double bar = ModelBar(s);
+        string barFrom = barBaseS > double.NegativeInfinity ? "screen + model" : "model";
+        int streak = 0;
+        for (int i = 0; i < nt.Length && nt[i] <= s; i++) if (nt[i] > missS + 0.03) streak += Bits(noteMask[i]);
+        double fromS = double.IsNaN(activeUntil) ? s : activeUntil;
+        var res = rp.Solve(s, bar, streak, lostNow, activeUntil);
+        var np = plan.WithActs(keep, res.Activations);
+        int kept = keep;
+        plan = np; aT = np.T; aLo = np.Lo; aHi = np.Hi; aPrevT = np.PrevT; aPrevL = np.PrevL; aNextT = np.NextT; aNextL = np.NextL;
+        aEnd = np.End; aSpb = np.Spb; aHold = np.Hold;
+        var cs = BuildCues(); int ci = 0; while (ci < cs.Count && cs[ci].Key <= s + 0.05) ci++;
+        cues = cs; cueIdx = ci;
+        changedS = s;
+        var at = new List<string>();
+        foreach (var a in res.Acts) at.Add(a.Target.ToString("0.0", CultureInfo.InvariantCulture));
+        string line = string.Format(CultureInfo.InvariantCulture, "plan changed at {0:0.00} s: bar {1:0.##} ({7}), streak {2}, {3} activations from {4:0.00} s{5}{8}, the rest of the song {6:N0} points",
+            s, bar, streak, res.Activations.Length, fromS, kept > 0 ? " (" + kept + " kept)" : "", res.Score, barFrom,
+            at.Count > 0 ? " at " + string.Join(", ", at) : "");
+        changes.Add(line); Say(t, "New plan" + line.Substring(12));
+    }
+
+    static int Bits(int m) { int n = 0; while (m != 0) { n += m & 1; m >>= 1; } return n; }
+
+    // the bar the plan counts on at song time s: the last bar read from the screen (barBase at barBaseS, 0 at the song start)
+    // plus a quarter for every phrase completed (not lost) after it; a pressed activation that ended in between starts it from 0.
+    // (A miss next to a phrase's end can wrongly mark it lost: Bling-Bang-Bang-Born 2026-12-18, the screen showed it added, the
+    // plan waited with a bar it thought was 3/4 and the next phrase fell on a full one.)
+    double barBase, barBaseS = double.NegativeInfinity;
+    double ModelBar(double s)
+    {
+        double from = barBaseS, bar = barBase;
+        for (int k = 0; k < aNextT.Length; k++)
+            if (aEnd[k] > from && aEnd[k] <= s && !double.IsNaN(Pressed(k))) { from = aEnd[k]; bar = 0; }
+        for (int i = 0; i < plan.Phrases.Length; i++)
+            if (!lostNow.Contains(i) && plan.Phrases[i][1] > from && plan.Phrases[i][1] <= s) bar += 0.25;
+        return Math.Min(1, bar);
+    }
+
+
+    // the screen's bar as whole quarters, -1 = not read, or between quarters (draining during an Overdrive, filling up)
+    double ScreenBar()
+    {
+        float b = Cap == null ? -1 : Cap.OdBar;
+        if (b < 0) return -1;
+        double q = Math.Round(b * 4) / 4;
+        return Math.Abs(b - q) <= 0.06 ? q : -1;
+    }
+
+    bool Running(double s)      // an Overdrive is on (a planned one pressed and not ended, or any press in the last 1.5 s)
+    {
+        foreach (var o in odPress) if (s - o >= -0.2 && s - o < 1.5) return true;
+        for (int k = 0; k < aNextT.Length; k++) if (aNextT[k] - 1.5 <= s && aEnd[k] > s && !double.IsNaN(Pressed(k))) return true;
+        return false;
+    }
+
+    // ~5 times a second (inside lk): the screen's bar, steady for 0.6 s outside an Overdrive, against the plan's; a difference
+    // = the screen's value becomes the base and a new plan is made
+    float barRaw = -1; double barRawS, hwOnS = double.NaN;
+    void CheckBar(double t)
+    {
+        if (state != Advice || plan == null || rp == null || double.IsNaN(t0) || !locked) return;
+        double s = t - t0 - corr, q = ScreenBar();
+        float raw = Cap.OdBar;
+        // only on the highway, 1 s after it came back: at a break the HUD fades out and the bar's strip shows the stage
+        // (Imperial March 2026-12-18: read as an empty bar, two needless new plans)
+        if (Cap.Rings < Cap.MinRings || Cap.Paused) { barRaw = -1; hwOnS = double.NaN; return; }
+        if (double.IsNaN(hwOnS)) hwOnS = s;
+        if (s - hwOnS < 1.0) { barRaw = -1; return; }
+        bool filling = false;      // the bar fills up a few tenths after a phrase's last note: the plan counts it at once
+        foreach (var ph in plan.Phrases) if (ph[1] > s - 1.0 && ph[1] <= s + 0.1) filling = true;
+        if (nt.Length == 0 || s < nt[0] || s > nt[nt.Length - 1] || Running(s) || q < 0 || filling) { barRaw = -1; return; }
+        if (barRaw < 0 || Math.Abs(raw - barRaw) > 0.02) { barRaw = raw; barRawS = s; return; }
+        if (s - barRawS < 0.6) return;
+        double m = ModelBar(s);
+        if (Math.Abs(m - q) < 0.01) return;
+        barBase = q; barBaseS = s;
+        Say(t, string.Format(CultureInfo.InvariantCulture, "Overdrive bar on the screen {0:0}%, the plan counted on {1:0}%", q * 100, m * 100));
+        misses.Add(string.Format(CultureInfo.InvariantCulture, "{0:0.00} s: the bar on the screen {1:0}% (the plan: {2:0}%)", s, q * 100, m * 100));
+        NewPlan(t, s);
     }
 
     OdOverlay()
@@ -226,7 +387,7 @@ public class OdOverlay : Form
             {
                 if (state != Fixed) { AutoF8(ts); return; }
                 if (armed && !double.IsNaN(t0)) Save();
-                armed = true; t0 = double.NaN; corr = 0; raw.Clear(); hist.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0; locked = false; screenSeen = false;
+                armed = true; t0 = double.NaN; corr = 0; raw.Clear(); hist.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0; locked = false; screenSeen = false; wrongLock = 0;
                 return;
             }
             if (vk == AgainVk && vk != odVk && Array.IndexOf(laneVk, vk) < 0) { if (state != Fixed) StartOver(ts); return; }
@@ -320,6 +481,28 @@ public class OdOverlay : Form
             Search(corr + range, corr + 30.0, ref o2, ref n2);
             if (n2 * 4 >= hist.Count * 3) { bestO = o2; bestN = n2; }
         }
+        if (screenSeen && hist.Count >= 8)
+        {   // a song that repeats itself fits a shifted clock too (Cheap Thrills 2026-12-18: 2 bars = 5.33 s later fit half of
+            // its notes, the clock locked 5.3 s off and the advice was for other notes). Before the lock: the best offset within
+            // 8 s must beat every other one (0.3 s away) by 4 notes. After it: an offset 4 notes better for 3 notes in a row wins.
+            double gO = bestO; int gN = -1, sN = -1;
+            Wide(corr, ref gO, ref gN);
+            double sO = gO; if (!locked) Wide(corr, ref sO, ref sN, gO);
+            if (!locked)
+            {
+                if (gN > bestN) { bestO = gO; bestN = gN; }
+                if (bestN >= 8 && Math.Abs(bestO - gO) < 0.3 && sN <= gN - 4) locked = true;
+            }
+            else if (Math.Abs(gO - bestO) >= 0.3 && gN >= bestN + 4)
+            {
+                if (++wrongLock >= 3)
+                {
+                    Say(screenT + 0.0, string.Format(CultureInfo.InvariantCulture, "The notes fit the plan {0:+0.00;-0.00} s off: the clock is moved", gO - corr));
+                    bestO = gO; bestN = gN; wrongLock = 0;
+                }
+            }
+            else wrongLock = 0;
+        }
         if (bestN < 3 || bestN * 2 < hist.Count)                  // not convincing yet (or the player is lost)
         {   // automatic mode, song named by the HUD text: 20 notes on the screen and no fit = not this chart
             if (byText && screenSeen && !locked && hist.Count >= 20) Mismatch();
@@ -330,7 +513,20 @@ public class OdOverlay : Form
         res.Sort();
         corr = bestO + res[res.Count / 2];
         raw.Clear(); raw.AddRange(res);                           // shown as "sync N presses"
-        if (bestN >= 8) locked = true;
+        if (bestN >= 8 && !screenSeen) locked = true;
+    }
+
+    int wrongLock;
+    // the best offset within 8 s of `around` (10 ms steps), or the best one at least 0.3 s away from `away`
+    void Wide(double around, ref double bestO, ref int bestN, double away = double.NaN)
+    {
+        for (double o = around - 8; o <= around + 8.0001; o += 0.01)
+        {
+            if (!double.IsNaN(away) && Math.Abs(o - away) < 0.3) continue;
+            int n = 0;
+            foreach (var h in hist) if (LaneMatch(h.Key - o, h.Value, null)) n++;
+            if (n > bestN) { bestN = n; bestO = o; }
+        }
     }
 
     // the offset in [from, to] where the most of hist hit a note of their lane; ties: the one nearest to corr
@@ -401,6 +597,7 @@ public class OdOverlay : Form
     public static bool DryRun, SyncOcr, Verbose;      // tests (--replay): no take is kept or analysed; wait for each OCR; print every reading (--log too)
     public static double TimeShift;                   // tests: printed times are capture-file times
     public static bool OcrOn;                         // the OCR worker runs (Ocr.cs)
+    public static List<double[]> ReplayKeys; int keyIdx;    // tests: the take's recorded keys are pressed again
     public static FcapReplay ReplaySrc;               // tests (--replay without --fast): the window closes at the end of the file
     public static readonly BlockingCollection<OcrJob> OcrJobs = new BlockingCollection<OcrJob>();
     const int Fixed = -1, Waiting = 0, Listening = 1, Advice = 2, Learning = 3, After = 4;
@@ -539,6 +736,12 @@ public class OdOverlay : Form
         if (RestartAt >= 0 && t - TimeShift >= RestartAt) { RestartAt = -1; OnPress(AgainVk, t); }
         lock (lk)
         {
+            while (ReplayKeys != null && keyIdx < ReplayKeys.Count && ReplayKeys[keyIdx][0] + TimeShift <= t)
+            {   // tests: the take's own presses (Overdrive and lanes), as the key hook would give them
+                var kk = ReplayKeys[keyIdx++]; int vk = (int)kk[1];
+                if (kk[2] > 0 && (vk == odVk || Array.IndexOf(laneVk, vk) >= 0)) OnPress(vk, kk[0] + TimeShift);
+            }
+            CheckBar(t);
             job = EndCheck(t);
             if (job == null && (Naming || state == Learning && hudTexts.Count < 6) && Cap.Rings >= Cap.MinRings && OcrOn && Cap.HasHudText && t - ocrT >= 1.0 && t - songT < 40)
             {
@@ -690,6 +893,7 @@ public class OdOverlay : Form
     {
         var f = new OdOverlay(); f.laneVk = lanes; f.odVk = od; f.odName = "OD";
         if (ScreenSync) Live.OnNote = f.OnScreenNote;
+        f.WireRing();
         f.WireMarks(); f.WireAuto(); Cap.Start();
         while (!src.Ended) Thread.Sleep(20);
         Thread.Sleep(300);
@@ -878,8 +1082,38 @@ public class OdOverlay : Form
             }
             if (k < 0) { Txt(g, "No more activations – finish the song", Mid, Color.Silver, 14, 14);
                          Txt(g, string.Format(CultureInfo.InvariantCulture, "end in {0:0} s", nt[nt.Length - 1] + 2.0 - now), Small, Color.Gray, 14, 50);
-                         return; }
+                         PlanBadge(g, now); return; }
             if (Compact) DrawCompact(g, now, k); else DrawLane(g, now, k);
+            PlanBadge(g, now);
+        }
+    }
+
+    // the plan was computed again after a miss: a small gold "new plan" in the corner for a few seconds, then a gold dot for the
+    // rest of the song (the advice no longer is the flawless plan)
+    const double BadgeS = 3.0;
+    void PlanBadge(Graphics g, double now)
+    {
+        if (double.IsNaN(changedS) || now < changedS) return;
+        double age = now - changedS;
+        if (age < BadgeS)
+        {
+            int a = (int)(255 * Math.Min(1.0, (BadgeS - age) / 0.5));         // fades out in its last half second
+            const string s = "new plan";
+            var sz = g.MeasureString(s, Small);
+            float w = sz.Width + 12, h = sz.Height + 4, x = Width - w - 8, y = Height - h - 6;     // bottom right: clear of the texts
+            using (var path = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                float r = h;
+                path.AddArc(x, y, r, r, 90, 180); path.AddArc(x + w - r, y, r, r, 270, 180); path.CloseFigure();
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var b = new SolidBrush(Color.FromArgb(a, 230, 180, 40))) g.FillPath(b, path);
+            }
+            using (var b = new SolidBrush(Color.FromArgb(a, 25, 20, 10))) g.DrawString(s, Small, b, x + 6, y + 2);
+        }
+        else
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var b = new SolidBrush(Color.FromArgb(200, 230, 180, 40))) g.FillEllipse(b, Width - 16, Height - 15, 7, 7);
         }
     }
 
@@ -921,6 +1155,7 @@ public class OdOverlay : Form
         Color head = Math.Abs(dt) < 0.07 ? Color.LimeGreen : dt < 1.0 ? Color.Gold : Color.White;
         string when = Math.Abs(dt) < 0.07 ? "NOW!" : dt < 0 ? "" : string.Format(CultureInfo.InvariantCulture, "in {0:0.0} s", dt);
         Txt(g, string.Format("Activation {0}/{1}  {2}", k + 1, aT.Length, when), Big, head, 12, 4);
+
         if (aHold != null && k < aHold.Length && aHold[k])
             Txt(g, "press " + odName.ToUpper() + " while holding the " + LaneName[aNextL[k]] + " note", Mid, Color.Silver, 14, 44);
         else
@@ -1042,6 +1277,13 @@ public class OdOverlay : Form
             sb.Append(timing);
             sb.AppendLine(string.Format("Overdrive activations on time (+-100 ms): {0}/{1}", onTime, due));
             sb.Append(acts.ToString());
+            if (misses.Count > 0)
+            {
+                sb.AppendLine("Missed notes seen on the multiplier: " + misses.Count);
+                foreach (var m in misses) sb.AppendLine("  " + m);
+                foreach (var c in changes) sb.AppendLine("  " + c);
+                if (flawless != null) sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "  (the flawless plan: {0:N0})", flawless.ScoreOptimal));
+            }
             if (SaveLog && savedPath != "") sb.AppendLine("Key log: " + savedPath);
             return sb.ToString().TrimEnd();
         }

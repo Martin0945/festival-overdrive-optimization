@@ -23,6 +23,7 @@ public class AutoMode
         bool test = m.replay != null;
         OdOverlay.DryRun = test && !o.ReplayKeep; OdOverlay.Verbose = test; OdOverlay.SyncOcr = test && o.ReplayFast;
         OdOverlay.TimeShift = test ? m.replay.Shift : 0;
+        OdOverlay.ReplayKeys = test ? m.replay.Keys : null;
         OdOverlay.ReplaySrc = test && !o.ReplayFast ? m.replay : null;
         m.Rec = m.travel != 0 ? Capture.NewRecorder(o, "", "auto", false, m.replay) : null;
         if (m.Rec == null) return null;

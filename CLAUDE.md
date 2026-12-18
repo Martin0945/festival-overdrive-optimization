@@ -45,7 +45,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   song has no robust plan), `--best` / `--safe` = those plans, `--json FILE` = that file. F8 get
   ready, F10 close (report). A hold activation is cued at its target time ("press SPACE while holding ...");
   activating during a hold is the user's practice, its exact scoring (hold ticks after the press doubled) is assumed.
-- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (67 tests, all pass, in WSL and with
+- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (79 tests, all pass, in WSL and with
   the Windows Python). The
   overlay has no unit tests: replay a capture as the screen, `FestivalOD.exe --replay FILE.fcap --fast --no-sound`
   (prints song start / recognition / end; `--no-ocr` = notes only, `--songs-dir DIR` = other plans, without
@@ -55,7 +55,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   outputs in `songs/` – both git-ignored. Nothing is generated per song; debug files only behind `--debug`.
 
 ## Layout (`festival_od/`)
-- `model.py` (`Rules` from `config.json`, `Note`, `Chart`), `parsers.py` (MIDI/.chart; notes 96–100, phrase = 116;
+- `model.py` (`Rules` from `config.json`, `Note`, `Chart`), `replan_check.py` (re-plan check vs C#), `parsers.py` (MIDI/.chart; notes 96–100, phrase = 116;
   MIDI notes < 1/8 beat are taps), `optimizer.py` (DP over "first unused phrase"; activation candidates: just before a
   note, window end at a note, earliest moment), `__main__.py` (CLI, whole pipeline).
 - `video/`: `extract.py` (video → Chart: `read_take` = one recording up to its notes and phrases, `chart_of` = chart
@@ -337,10 +337,45 @@ changes measure numbers.
   0.11-0.19 ms per picture, at most ~7 ms (the report: "Following the notes: ..."). NOT tried: a game above 60 fps with the frame.
 - NOT checked: the game's fps with the frame, speed 2 from a real picture.
 
+## Re-planning after a miss (v0.10, 2026-12-18; NOT tried in game yet)
+- **Multiplier ring** (`video/ring.py`, `app/Ring.cs`, region `mult` id 10 = 269 packed samples, 807 B a frame, ~3.7 MB a take):
+  arc = ellipse centre (967.5, 949.5), half axes 50 x 40.5, from ~5 deg left of the top clockwise in tenths, one step per hit note
+  (chord notes separately); the 10th note empties it and lights one more segment under the ring (5 on Tap Vocals, 3 on Lead, found
+  by itself). Disc inside orange while the run has no miss yet, purple after the first. A miss empties arc and segments in one
+  frame, ~0.49 s (0.485-0.51) after the missed note crossed the scan row; it counts only if the highway stays 0.4 s (the HUD fades
+  0.1-0.3 s before the rings at breaks and the end) or the pause menu comes within 0.8 s. Not visible: a miss with the arc already
+  empty at 1x. Checked: missery / basket_case / Sunflower 0 misses, Die With A Smile 1 (= results), basket_case_failed 3; Python
+  and C# to the frame. **During Overdrive** the arc and the segments are gold, and flash white when it ends: read as lit too
+  (the first game run, Cheap Thrills 2026-12-18, had 4 false misses, one 0.03-0.07 s after every Overdrive press; then 9 misses,
+  2 inside an Overdrive). The ring then counts on from its level (6x stays full; a lower level climbs in gold). NOT checked:
+  other resolutions, Drums/Bass.
+- **Optimizer from a state** (`optimizer.State(beat, bar, streak, lost, active_until)`, `app/Replan.cs` = the same DP in C#, from the
+  `chart` section every `overlay*.json` now has; `--replan-test` / `python -m festival_od.replan_check` compare them: 13 songs, 1,989
+  plans, 0 differences, 1-28 ms a plan in C#). The 12 song folders got the section added (notes and activations were identical);
+  4 Raws has none (older detection, re-analyse it).
+- Overlay (`OdOverlay.OnMiss`, `NewPlan`, `PlanBadge`: a gold "new plan" at the bottom right for 3 s, then a gold dot for the rest of
+  the song; `--replay ... --shot BASE` pictures both after every new plan): song time of the missed note = ring time - (0.49 - travel); streak = notes after it; a
+  phrase spanning it is lost; the bar = the last bar read from the screen + 25 % per phrase completed (not lost) after it, from 0
+  after a pressed activation ended. **The bar on the screen** (`Capture.OdBar`, region od_bar, 10/s, as `od_fill`) is checked ~5
+  times a second outside an Overdrive, only on the highway (>= 4 rings, not paused, 1 s after it came back: at a break the HUD
+  fades and the strip shows the stage - Imperial March read 0 % there, two needless new plans) and not within 1 s after a
+  phrase's end (it fills a few tenths late): steady (+-0.02) for
+  0.6 s on a whole quarter and different from the model -> it becomes the base and a new plan is made. Bling-Bang-Bang-Born
+  (2026-12-18): a miss 0.2 s before phrase 2's end marked it lost, the screen showed it added; the plan then waited with a bar it
+  thought 3/4 and phrase 7 fell on a full bar; with the screen the replay advises Overdrive at 98.4 s, before phrase 7. Replays
+  feed the take's own key presses (`ReplayKeys`); videos have none, so there the screen corrects the bar after every Overdrive.
+  Activations passed without a press are dropped from the state, one running or due within 1.5 s
+  is kept. Replays: basket_case_failed 3 misses -> 3 new plans (phrase 2 lost), Die With A Smile 1.
+
 ## Overlay
 Sync from the screen (default when DXGI works and the screen is 1920×1080): the first live note sets the clock
 (+ `travel_s`), later notes go through the same lane matching as key presses (±2 s until 8 notes match, then ±0.5 s;
-with 12+ notes and no fit, up to 30 s later in the chart for a false first onset, 3/4 of the notes must fit);
+with 12+ notes and no fit, up to 30 s later in the chart for a false first onset, 3/4 of the notes must fit). A song that
+repeats itself fits a shifted clock too (Cheap Thrills 2026-12-18 in game: the clock locked 5.3 s = 2 bars off, the advice was
+for other notes and the song "ended" early; 2 bars later fit half of its notes, half a bar 15 of the first 24): with 8+ screen
+notes the best offset within +-8 s (10 ms steps) is taken, the lock needs it 4 notes better than any offset 0.3 s away, and a
+locked clock moves when another offset fits 4 notes better for 3 notes in a row ("the clock is moved"). Not reproduced in the
+replay of that take (it synced right there); the replays of 4 game takes and 4 videos give the same misses as before;
 presses are only logged and the report shows their offset against the screen clock. Until the screen shows a note,
 presses run the clock (game on another monitor ...); the first screen note takes over. Replayed on the Alien Boy plan
 run (false onset 3/8/25 s early, screen notes only after 10 s, keys only): song start within 4 ms in every case. `--no-capture` or no capture → key

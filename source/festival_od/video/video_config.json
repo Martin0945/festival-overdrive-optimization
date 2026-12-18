@@ -76,7 +76,7 @@
   "travel_s": 0.4,
   "_highway_view": "perspective of the 1920x1080 highway (the overlay's marks, app/Highway.cs): a note t seconds after the scan row is at y = horizon + a / (a / (scan_y - horizon) - t) at track speed 1 (fit of two videos, 1-2 ms rms); lane centres on the scan row and on the ring row",
   "highway_view": {"horizon": -26, "a": 1018.46, "lanes_scan": [748, 857, 965.5, 1073.5, 1181], "lanes_ring": [676, 822, 967, 1112, 1258]},
-  "_capture_regions": "live capture strips (overlay --learn; tofcap.py makes the same from a video): scan row + debug margin, hit-line rings, Overdrive bar, pause menu bar + tab, HUD artist/title (5 fps for the first 80 s of the highway: a scrolling title is stitched), HUD instrument, results STATS panel; rows y0, y0+step, ... < y1; fps 0 = every frame; when: always / highway (rings visible) / after_song (highway seen, then gone 3 s)",
+  "_capture_regions": "live capture strips (overlay --learn; tofcap.py makes the same from a video): scan row + debug margin, hit-line rings, Overdrive bar, pause menu bar + tab, HUD artist/title (5 fps for the first 80 s of the highway: a scrolling title is stitched), HUD instrument, results STATS panel, the multiplier ring (mult: not a strip but the packed pixels of festival_od/video/ring.py ring_points, one row of x1 samples; its 'ring' part = geometry and limits); rows y0, y0+step, ... < y1; fps 0 = every frame; when: always / highway (rings visible) / after_song (highway seen, then gone 3 s)",
   "capture_regions": [
     {"id": 0, "name": "scan", "y0": 639, "y1": 642, "x0": 686, "x1": 1243, "step": 1, "fps": 0, "when": "always"},
     {"id": 2, "name": "rings", "y0": 860, "y1": 880, "x0": 660, "x1": 1295, "step": 4, "fps": 10, "when": "always"},
@@ -85,6 +85,10 @@
     {"id": 5, "name": "pause_tab", "y0": 60, "y1": 68, "x0": 30, "x1": 180, "step": 1, "fps": 2, "when": "always"},
     {"id": 6, "name": "hud_text", "y0": 700, "y1": 762, "x0": 20, "x1": 560, "step": 1, "fps": 5, "when": "highway", "max_records": 400},
     {"id": 7, "name": "hud_instrument", "y0": 995, "y1": 1035, "x0": 20, "x1": 260, "step": 1, "fps": 1, "when": "highway", "max_records": 60},
-    {"id": 8, "name": "results", "y0": 480, "y1": 840, "x0": 560, "x1": 880, "step": 1, "fps": 0.5, "when": "after_song", "max_records": 120}
+    {"id": 8, "name": "results", "y0": 480, "y1": 840, "x0": 560, "x1": 880, "step": 1, "fps": 0.5, "when": "after_song", "max_records": 120},
+    {"id": 10, "name": "mult", "y0": 0, "y1": 1, "x0": 0, "x1": 269, "step": 1, "fps": 0, "when": "always",
+     "ring": {"centre": [967.5, 949.5], "arc": [50.0, 40.5], "arc_radii": [-2, 0, 2], "arc_start": -5.0, "arc_points": 72,
+              "segments": [68.0, 52.5, 235.0, 125.0], "seg_points": 44, "glow": [42.0, 34.0, 140.0, 220.0], "glow_points": 9,
+              "lit": 40, "gap": 2, "confirm_s": 0.4, "settle_s": 0.6, "off_s": 0.1, "pause_s": 0.8, "after_s": 0.3, "resync_frames": 30, "max_segments": 0}}
   ]
 }

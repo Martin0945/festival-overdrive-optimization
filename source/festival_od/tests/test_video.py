@@ -962,5 +962,108 @@ class Highway(unittest.TestCase):
             self.assertEqual((src.header["mode"], src.header["highway_added"]), ("learn", 1))
 
 
+class MultiplierRing(unittest.TestCase):
+    """video/ring.py on made-up ring pictures (the sample row of the capture region "mult")."""
+    CYAN, DARK, ORANGE, PURPLE = (230, 220, 40), (20, 20, 25), (90, 200, 210), (175, 90, 100)   # BGR
+
+    def px(self, steps=0, lit=0, segs=5, glow=None):
+        from festival_od.video.ring import DEFAULT
+        g = DEFAULT
+        na, nr, ns, ng = g["arc_points"], len(g["arc_radii"]), g["seg_points"], g["glow_points"]
+        out = np.empty((na * nr + ns + ng, 3), np.uint8)
+        out[:] = self.DARK
+        out[:(int(steps * 7.2) + 1 if steps else 0) * nr] = self.CYAN if lit < segs else self.DARK
+        if lit >= segs:
+            out[:na * nr] = self.CYAN                   # the top level: the whole arc
+        out[na * nr:na * nr + ns * lit // segs] = self.CYAN
+        out[na * nr + ns:] = glow or self.ORANGE
+        return out
+
+    def test_overdrive_gold_and_white_count_as_lit(self):
+        """During Overdrive the arc and the segments turn gold, when it ends they flash white: still read (a game run read
+        them as empty and found 4 false misses, one at every Overdrive press)."""
+        from festival_od.video.ring import read
+        cyan = read(self.px(steps=4, lit=2))
+        for colour in ((40, 205, 229), (180, 215, 223)):          # gold, white (BGR, from the run)
+            p = self.px(steps=4, lit=2)
+            p[(p == self.CYAN).all(axis=1)] = colour
+            r = read(p)
+            self.assertAlmostEqual(r.fill, cyan.fill, delta=0.02)
+            self.assertAlmostEqual(r.seg, cyan.seg, delta=0.03)
+
+    def feed(self, seq, segs=5, fps=60.0, t0=0.0):
+        """seq = [(frames, steps, lit, highway, paused, glow)] -> (events, reader)"""
+        from festival_od.video.ring import MultRing
+        ring, ev, t = MultRing(), [], t0
+        for frames, steps, lit, hw, paused, glow in seq:
+            for _ in range(frames):
+                ev += ring.feed(t, self.px(steps, lit, segs, glow), hw, paused)
+                t += 1 / fps
+        return ev, ring
+
+    @staticmethod
+    def play(n, start=0, segs=5, per=6, glow=None):
+        """n hit notes from progress `start`, `per` frames each (the top level stays full)"""
+        out = []
+        for p in range(start, start + n + 1):
+            lit = min(segs, p // 10)
+            out.append((per, 0 if lit >= segs else p % 10, lit, True, False, glow))
+        return out
+
+    def test_points_and_region(self):
+        from festival_od.video.ring import ring_points, mult_region, geometry, sample, read
+        cfg = VideoConfig.load(os.path.join(os.path.dirname(__file__), "..", "video", "video_config.json"))
+        pts = ring_points(geometry(cfg))
+        self.assertEqual(mult_region(cfg), {"id": 10, "name": "mult", "y0": 0, "y1": 1, "x0": 0, "x1": len(pts), "step": 1})
+        self.assertTrue(all(905 <= y <= 1003 and 911 <= x <= 1024 for x, y in pts))
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        want = self.px(steps=4, lit=2)
+        for (x, y), c in zip(pts, want):
+            frame[y, x] = c
+        got = sample(frame, pts)
+        self.assertEqual(got.shape, (1, len(pts), 3))
+        r = read(got)
+        self.assertEqual((round(r.fill * 10 - 0.25), round(r.seg * 5), r.fc), (4, 2, 1))
+
+    def test_flawless_run_levels_up_and_never_misses(self):
+        ev, ring = self.feed([(60, 0, 0, True, False, None)] + self.play(70))
+        self.assertEqual([e.level for e in ev if e.kind == "level"], [2, 3, 4, 5, 6])
+        self.assertFalse([e for e in ev if e.kind == "miss"])
+        self.assertEqual((ring.level, ring.steps), (6, 0))
+
+    def test_miss_is_found_with_level_and_fill_before(self):
+        seq = [(60, 0, 0, True, False, None)] + self.play(25) + [(40, 0, 0, True, False, self.PURPLE)] + \
+            self.play(3, per=8, glow=self.PURPLE)
+        ev, ring = self.feed(seq)
+        miss = [e for e in ev if e.kind == "miss"]
+        self.assertEqual([(e.level, e.steps, e.fc) for e in miss], [(3, 5, 1)])
+        self.assertAlmostEqual(miss[0].t, (60 + 26 * 6) / 60.0, delta=1e-6)     # the first empty frame
+        self.assertEqual((ring.level, ring.steps, ring.fc), (1, 3, 0))
+
+    def test_one_empty_frame_or_a_fade_is_no_miss(self):
+        flash = [(60, 0, 0, True, False, None)] + self.play(14) + [(1, 0, 0, True, False, None)] + \
+            [(30, 4, 1, True, False, None)]
+        ev, _ = self.feed(flash)
+        self.assertFalse([e for e in ev if e.kind == "miss"])
+        fade = [(60, 0, 0, True, False, None)] + self.play(14) + [(8, 0, 0, True, False, None),
+                                                                  (120, 0, 0, False, False, None),
+                                                                  (60, 4, 1, True, False, None)]
+        ev, ring = self.feed(fade)                     # the HUD fades out before the rings go at a break
+        self.assertFalse([e for e in ev if e.kind == "miss"])
+        self.assertEqual((ring.level, ring.steps), (2, 4))
+
+    def test_miss_then_pause_menu(self):
+        seq = [(60, 0, 0, True, False, None)] + self.play(14) + [(6, 0, 0, True, False, None),
+                                                                 (60, 0, 0, False, True, None)]
+        ev, _ = self.feed(seq)
+        self.assertEqual([(e.kind, e.level, e.steps) for e in ev if e.kind == "miss"], [("miss", 2, 4)])
+
+    def test_three_segments(self):
+        ev, ring = self.feed([(60, 0, 0, True, False, None)] + self.play(40, segs=3), segs=3)
+        self.assertEqual(ring.max_segments, 3)
+        self.assertEqual([e.level for e in ev if e.kind == "level"], [2, 3, 4])
+        self.assertFalse([e for e in ev if e.kind == "miss"])
+
+
 if __name__ == "__main__":
     unittest.main()

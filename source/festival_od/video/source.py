@@ -215,8 +215,9 @@ class FcapSource:
                 canvas[y:min(y + step, r["y1"]), r["x0"]:r["x1"]] = d[i]
 
     def screen(self) -> List[int]:
-        """Regions that are parts of the screen picture ("lanes" = the lanes' columns, packed: app/Highway.cs Saved)."""
-        return [rid for rid, r in self.regions.items() if r["name"] != "lanes"]
+        """Regions that are parts of the screen picture ("lanes" = the lanes' columns, packed: app/Highway.cs Saved; "mult" = the
+        multiplier ring's samples, packed: video/ring.py)."""
+        return [rid for rid, r in self.regions.items() if r["name"] not in ("lanes", "mult")]
 
     def frames(self, start_s: float = 0.0, end_s: Optional[float] = None) -> Iterator[Tuple[float, np.ndarray]]:
         """(time, frame) for every captured screen frame in [start_s, end_s]; the frame is ONE canvas updated in

@@ -35,6 +35,7 @@ public static class Program
 
     static int Run(Options o)
     {
+        if (o.ReplanTest != "") return Replan.Test(o.ReplanTest, o.States, Log.Line);
         if (o.CaptureTest) return CaptureTest(o);
         if (o.Learn) return Learn(o);
         // no song named: the automatic mode. It needs the screen capture; without it the newest song is used.

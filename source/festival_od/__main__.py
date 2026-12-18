@@ -95,7 +95,8 @@ def main(argv=None):
     if a.robust:
         print(f"With every press up to {a.robust_ms:g} ms off, at worst: {opt.worst_score(res, a.robust_ms / 1000):,.0f}")
     if a.overlay:
-        write_overlay(a.overlay, chart, rules, res, a.horizon, safe=safe)
+        write_overlay(a.overlay, chart, rules, res, a.horizon, safe=safe,
+                      robust_s=a.robust_ms / 1000.0 if a.robust else 0.0)
         print(f"\nWrote {a.overlay} (show it with FestivalOD.exe --json FILE)")
     return 0
 
@@ -251,7 +252,7 @@ def run_song(a):
     meta = dict(info or {}, status=status, lost=extracted.lost, missing=missing)
     write_overlay(os.path.join(out, "overlay.json"), chart, rules, res, a.horizon, meta)
     write_overlay(os.path.join(out, "overlay_safe.json"), chart, rules, res_safe, a.horizon, meta, safe)
-    write_overlay(os.path.join(out, "overlay_robust.json"), chart, rules, res_rob, a.horizon, meta)
+    write_overlay(os.path.join(out, "overlay_robust.json"), chart, rules, res_rob, a.horizon, meta, robust_s=rs)
     if a.debug:
         from .video.debug import dump_events, phrase_image
         dump_events(events, cfg, os.path.join(out, "events.csv"))
@@ -415,19 +416,61 @@ def measure_travel(a, cfg, events, min_presses=30, min_share=0.5, trusted=True):
             f"(was {old * 1000:.0f} ms) - saved for the screen sync in {rel_path(path)}")
 
 
-def write_overlay(path, chart, rules, res, horizon=None, info=None, safe=None):
-    """Times in seconds from the FIRST NOTE. For every activation the interval of start times that give
-    the same gain (the overlay aims at its middle, so a reaction error does not cost notes). An activation during
-    a hold (safe plan) stays inside that hold and is cued at its target time instead of on a note (hold=true)."""
+def write_overlay(path, chart, rules, res, horizon=None, info=None, safe=None, robust_s=0.0):
+    """Times in seconds from the FIRST NOTE (see overlay_activations). The `chart` section holds everything the overlay
+    needs to plan again from the state of a song (app/Replan.cs, festival_od.replan_check)."""
     import json
-    opt = Optimizer(chart, rules, horizon)
+    data = dict(notes=[[sec_of(chart)(n.beat), list(n.lanes)] for n in chart.notes],
+                activations=overlay_activations(chart, rules, res, Optimizer(chart, rules, horizon), safe),
+                phrases=[[sec_of(chart)(a), sec_of(chart)(b)] for a, b in chart.phrases],
+                score_base=round(res.base_score), score_optimal=round(res.optimal_score), **(info or {}))
+    data["chart"] = chart_section(chart, rules, horizon, safe, robust_s)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+
+
+def sec_of(chart):
+    """beat -> seconds from the first note, rounded as in the overlay files."""
     t0 = chart.seconds_at(chart.notes[0].beat)
-    sec = lambda b: round(chart.seconds_at(b) - t0, 4)
+    return lambda b: round(chart.seconds_at(b) - t0, 4)
+
+
+def chart_section(chart, rules, horizon=None, safe=None, robust_s=0.0):
+    """The chart and the optimizer settings of one plan, at full precision: notes [beat, length, lanes], phrases
+    [start, end] in beats, tempos [beat, bpm], t0 = seconds of the first note (the overlay's clock starts there),
+    rules, horizon (beats or null), variant best / safe (+ safe spots [start, end, kind]) / robust (+ robust_s)."""
+    from dataclasses import asdict
+    out = dict(t0=chart.seconds_at(chart.notes[0].beat), tempos=[list(x) for x in chart.tempos],
+               notes=[[n.beat, n.length, list(n.lanes)] for n in chart.notes],
+               phrases=[list(x) for x in chart.phrases], rules=asdict(rules), horizon=horizon,
+               variant="safe" if safe is not None else "robust" if robust_s else "best")
+    if safe is not None:
+        out["safe"] = [list(x) for x in safe]
+    if robust_s:
+        out["robust_s"] = robust_s
+    return out
+
+
+def chart_from_section(sec):
+    """(Chart, Rules, horizon, safe spots or None, robust_s) from a `chart` section of an overlay file."""
+    from .model import Chart, Note
+    chart = Chart([Note(b, ln, tuple(lanes)) for b, ln, lanes in sec["notes"]], [tuple(x) for x in sec["phrases"]],
+                  [tuple(x) for x in sec["tempos"]])
+    safe = [tuple(x) for x in sec["safe"]] if "safe" in sec else None
+    return chart, Rules(**sec["rules"]), sec.get("horizon"), safe, sec.get("robust_s", 0.0)
+
+
+def overlay_activations(chart, rules, res, opt, safe=None):
+    """The overlay's activations: for every one the interval of start times that give the same gain (the overlay aims
+    at its middle, so a reaction error does not cost notes). An activation during a hold (safe plan) stays inside that
+    hold and is cued at its target time instead of on a note (hold=true). opt = the Optimizer scoring the windows
+    (its start state, if any). Times in seconds from the first note."""
+    sec = sec_of(chart)
     beats = [n.beat for n in chart.notes]
     acts = []
     for x in res.activations:
-        i = max(k for k, b in enumerate(beats) if b <= x.start + 1e-6)   # last note at/before the start
-        nxt = i + 1 if beats[i] < x.start - 1e-6 else i                   # first note inside the window
+        i = max((k for k, b in enumerate(beats) if b <= x.start + 1e-6), default=-1)   # last note at/before the start
+        nxt = i + 1 if i < 0 or beats[i] < x.start - 1e-6 else i                       # first note inside the window
         prv = nxt - 1
         lo_b = beats[prv] + 1e-3 if prv >= 0 else x.start
         hi_b = beats[nxt] - 1e-3 if nxt < len(beats) else x.start
@@ -454,12 +497,7 @@ def write_overlay(path, chart, rules, res, horizon=None, info=None, safe=None):
                          last=[sec(beats[last]), list(chart.notes[last].lanes)], end=sec(x.end),
                          spb=round(chart.seconds_at(cue) - chart.seconds_at(cue - 1.0), 5),
                          **({"hold": True} if hold else {})))
-    data = dict(notes=[[sec(n.beat), list(n.lanes)] for n in chart.notes], activations=acts,
-                phrases=[[sec(a), sec(b)] for a, b in chart.phrases],
-                score_base=round(res.base_score), score_optimal=round(res.optimal_score), **(info or {}))
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f)
-
+    return acts
 
 if __name__ == "__main__":
     setup_output()

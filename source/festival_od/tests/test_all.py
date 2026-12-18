@@ -198,6 +198,72 @@ def make_midi(path, res=480):
         f.write(track(tempo, "tempo") + track(ev, "PART GUITAR"))
 
 
+class StartState(unittest.TestCase):
+    """Re-planning from the state of a song in progress (optimizer.State)."""
+    def chart(self):
+        rnd = random.Random(3)
+        notes = [Note(b / 2, rnd.choice([0, 0, 0, 1.0])) for b in sorted(rnd.sample(range(0, 160), 70))]
+        return Chart(notes, [(2, 5), (12, 14), (22, 26), (35, 38), (50, 53), (62, 66)])
+
+    def rules(self):
+        return Rules(max_multiplier=4, streak_per_level=5, phrase_fill=0.25, min_activation=0.25, full_bar_beats=8.0,
+                     sustain_points_per_beat=1.0)
+
+    def test_flawless_state_at_the_start_is_the_plan(self):
+        from festival_od.optimizer import State, safe_spots
+        chart, rules = self.chart(), self.rules()
+        for kw in ({}, dict(safe=safe_spots(chart)), dict(robust_s=0.05)):
+            a = Optimizer(chart, rules, **kw).solve()
+            b = Optimizer(chart, rules, state=State(beat=0.0), **kw).solve()
+            self.assertEqual(a.optimal_score, b.optimal_score)
+            self.assertEqual([(x.start, x.end, x.gain) for x in a.activations],
+                             [(x.start, x.end, x.gain) for x in b.activations])
+
+    def test_a_miss_resets_the_multiplier(self):
+        from festival_od.optimizer import State
+        chart, rules = self.chart(), self.rules()
+        full = Optimizer(chart, rules, state=State(beat=20.0, streak=100)).solve()
+        miss = Optimizer(chart, rules, state=State(beat=20.0, streak=0)).solve()
+        self.assertLess(miss.base_score, full.base_score)
+        self.assertLess(miss.optimal_score, full.optimal_score)
+        # notes before the beat are not scored
+        self.assertLess(full.base_score, Optimizer(chart, rules).solve().base_score)
+
+    def test_lost_phrase_gives_no_overdrive(self):
+        from festival_od.optimizer import State
+        chart, rules = self.chart(), self.rules()
+        opt = Optimizer(chart, rules, state=State(beat=10.0, streak=30, lost=frozenset({2})))
+        self.assertEqual(len(opt.pt), len(chart.phrase_completions()) - 2)     # phrase 0 done before, phrase 2 lost
+        self.assertNotIn(chart.phrase_completions()[2], opt.pt)
+        lost_all = Optimizer(chart, rules, state=State(beat=10.0, streak=30, lost=frozenset(range(6)))).solve()
+        self.assertEqual(lost_all.activations, [])
+        self.assertEqual(lost_all.optimal_score, lost_all.base_score)
+
+    def test_bar_held_allows_an_activation_at_once(self):
+        from festival_od.optimizer import State
+        notes = [Note(b) for b in list(range(0, 12)) + [25, 26]]
+        chart = Chart(notes, [(25, 27)])                    # its only phrase completes late
+        rules = simple_rules(phrase_fill=0.5, min_activation=0.5)
+        opt = Optimizer(chart, rules, state=State(beat=3.0, bar=0.5, streak=3))
+        res = opt.solve()
+        self.assertAlmostEqual(res.activations[0].start, 3.0 - EPS)
+        self.assertAlmostEqual(res.activations[0].bar, 0.5)
+        self.assertAlmostEqual(res.activations[0].end, 3.0 - EPS + 2.0)
+        self.assertEqual(Optimizer(chart, rules, state=State(beat=3.0, bar=0.0)).solve().activations, [])   # too late
+
+    def test_running_activation_is_played_out_first(self):
+        from festival_od.optimizer import State
+        notes = [Note(b) for b in range(0, 30)]
+        chart = Chart(notes, [(0, 1), (4, 5), (20, 21)])
+        rules = simple_rules(phrase_fill=0.5, min_activation=0.5, max_bar=1.0)
+        # running until beat 6: phrase 1 (completes at 4) extends it by 2 beats, phrase 2 is left for a new one
+        res = Optimizer(chart, rules, state=State(beat=3.0, streak=3, active_until=6.0)).solve()
+        self.assertAlmostEqual(res.running_gain, 5.0)          # notes 3..7 doubled
+        self.assertEqual(len(res.activations), 1)
+        self.assertGreater(res.activations[0].start, 20.0)
+        self.assertAlmostEqual(res.optimal_score, res.base_score + 5.0 + res.activations[0].gain)
+
+
 class Parsers(unittest.TestCase):
     def test_midi(self):
         with tempfile.TemporaryDirectory() as d:

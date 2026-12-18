@@ -26,11 +26,47 @@ public static class Capture
 
     static CapRegion Region(Dictionary<string, object> r)
     {
-        object when; r.TryGetValue("when", out when);
-        return new CapRegion {
+        object when, ring; r.TryGetValue("when", out when);
+        var c = new CapRegion {
             Id = (int)Num(r, "id"), Name = (string)r["name"], Y0 = (int)Num(r, "y0"), Y1 = (int)Num(r, "y1"), X0 = (int)Num(r, "x0"), X1 = (int)Num(r, "x1"),
             Step = (int)Num(r, "step"), Fps = Num(r, "fps"), MaxRecords = (int)Num(r, "max_records"),
             When = "highway".Equals(when) ? 1 : "after_song".Equals(when) ? 2 : 0 };
+        if (r.TryGetValue("ring", out ring) && ring != null) SetRing(c, RingGeo((Dictionary<string, object>)ring));
+        return c;
+    }
+
+    // the multiplier ring (Ring.cs): packed samples, one row of them; read from the box around them
+    static MultRing.Geo RingGeo(Dictionary<string, object> d)
+    {
+        var g = new MultRing.Geo(); object v;
+        if (d.TryGetValue("centre", out v)) { var a = Nums(v); g.Cx = a[0]; g.Cy = a[1]; }
+        if (d.TryGetValue("arc", out v)) { var a = Nums(v); g.ArcA = a[0]; g.ArcB = a[1]; }
+        if (d.TryGetValue("arc_radii", out v)) g.ArcRadii = Ints(v);
+        if (d.ContainsKey("arc_start")) g.ArcStart = Num(d, "arc_start");
+        if (d.ContainsKey("arc_points")) g.ArcPoints = (int)Num(d, "arc_points");
+        if (d.TryGetValue("segments", out v)) { var a = Nums(v); g.SegA = a[0]; g.SegB = a[1]; g.SegLeft = a[2]; g.SegRight = a[3]; }
+        if (d.ContainsKey("seg_points")) g.SegPoints = (int)Num(d, "seg_points");
+        if (d.TryGetValue("glow", out v)) { var a = Nums(v); g.GlowA = a[0]; g.GlowB = a[1]; g.GlowFrom = a[2]; g.GlowTo = a[3]; }
+        if (d.ContainsKey("glow_points")) g.GlowPoints = (int)Num(d, "glow_points");
+        if (d.ContainsKey("lit")) g.Lit = (int)Num(d, "lit");
+        if (d.ContainsKey("gap")) g.Gap = (int)Num(d, "gap");
+        if (d.ContainsKey("confirm_s")) g.ConfirmS = Num(d, "confirm_s");
+        if (d.ContainsKey("settle_s")) g.SettleS = Num(d, "settle_s");
+        if (d.ContainsKey("off_s")) g.OffS = Num(d, "off_s");
+        if (d.ContainsKey("after_s")) g.AfterS = Num(d, "after_s");
+        if (d.ContainsKey("pause_s")) g.PauseS = Num(d, "pause_s");
+        if (d.ContainsKey("resync_frames")) g.ResyncFrames = (int)Num(d, "resync_frames");
+        if (d.ContainsKey("max_segments")) g.MaxSegments = (int)Num(d, "max_segments");
+        return g;
+    }
+
+    static void SetRing(CapRegion c, MultRing.Geo g)
+    {
+        var p = g.Points();
+        int x0 = int.MaxValue, y0 = int.MaxValue, x1 = int.MinValue, y1 = int.MinValue;
+        for (int i = 0; i + 1 < p.Length; i += 2) { x0 = Math.Min(x0, p[i]); x1 = Math.Max(x1, p[i] + 1); y0 = Math.Min(y0, p[i + 1]); y1 = Math.Max(y1, p[i + 1] + 1); }
+        c.Ring = g; c.Points = p; c.Y0 = 0; c.Y1 = 1; c.X0 = 0; c.X1 = p.Length / 2; c.Step = 1;
+        c.Box = new CapRegion { Id = c.Id, Name = c.Name + "_box", X0 = x0, Y0 = y0, X1 = x1, Y1 = y1, Step = 1 };
     }
 
     static CapRegion[] Regions(object list, params string[] names)      // no names = all
@@ -63,7 +99,7 @@ public static class Capture
             {
                 if (!allowGdi) { Log.Line("DXGI capture failed (" + e.Message + ")."); return null; }
                 Log.Line("DXGI capture failed (" + e.Message + "); using GDI (slow, may miss notes).");
-                source = new GdiSource(clock, 1920, 1080, regs, 60.0);
+                source = new GdiSource(clock, 1920, 1080, Array.ConvertAll(regs, r => r.Screen), 60.0);
             }
         }
         string extra = string.Format("\"mode\": \"{2}\", \"lane_vk\": [{0}], \"od_vk\": {1}, ", string.Join(", ", o.LaneVk), o.OdVk, mode);
@@ -73,6 +109,13 @@ public static class Capture
         rec.RingRegion = Array.Find(regs, r => r.Name == "rings");
         rec.RingX = Ints(Cfg["ring_x"]); rec.RingHue = Ints(Cfg["ring_hue"]);
         rec.RingHalf = (int)Num(Cfg, "ring_half_width"); rec.MinRings = (int)Num(Cfg, "min_rings");
+        var mult = Array.Find(regs, r => r.Ring != null);
+        if (mult != null)
+        {
+            rec.Mult = new MultRing(mult.Ring, mult);
+            if (source is FcapReplay)       // tests: every miss and level as a line (compare: python -m festival_od.video.ring FILE)
+                rec.Mult.OnEvent = e => Log.Line("[" + (e.T - OdOverlay.TimeShift).ToString("0.00", CultureInfo.InvariantCulture).PadLeft(7) + "] " + e);
+        }
         return rec;
     }
 

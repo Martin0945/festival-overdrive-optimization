@@ -26,6 +26,7 @@ public class Options
     // tests
     public string Replay = ""; public bool ReplayFast, ReplayKeep; public double ReplayFrom;
     public double RestartAt = -1; public string MarkLog = "", ReplayLog = "", DemoShot = ""; public double DemoAt = -1;
+    public string ReplanTest = ""; public int States = 20;
 
     public bool PlanChosen { get { return Best || Safe || Robust; } }
     // "" = the best plan, "robust", "safe": robust is the default; a file named with --json is used as it is
@@ -102,6 +103,8 @@ public class Options
         new Opt("replay-log", "", "FILE", (o, v) => o.ReplayLog = v, "test: print the report for a saved overlay_log_*.csv"),
         new Opt("mark-log", "", "FILE", (o, v) => o.MarkLog = v, "test: with --replay --fast, the places of the marks as CSV"),
         new Opt("restart-at", "", "S", (o, v) => o.RestartAt = F(v), "test: with --replay, F9 at this time of the file"),
+        new Opt("replan-test", "", "PATH", (o, v) => o.ReplanTest = v, "test: plans from a song folder's (or a file's) chart section, flawless and --states random states, as JSON lines (python -m festival_od.replan_check)"),
+        new Opt("states", "", "N", (o, v) => o.States = I(v), "... how many random states (default 20)"),
         new Opt("window", "", null, (o, v) => o.Window = true, "the main window together with other options (no argument at all opens it too)"),
         new Opt("settings", "", "FILE", (o, v) => o.SettingsFile = v, "test: the main window with this settings file"),
         new Opt("help", "", null, (o, v) => o.Help = true, "this list"),

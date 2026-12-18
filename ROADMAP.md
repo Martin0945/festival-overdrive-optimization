@@ -87,9 +87,14 @@ Every version can be released on its own and verified with one or two runs in th
 - **Verify:** the ring stays on the note for the whole song, including dense passages
 
 ## v0.10.0-beta – re-planning after a mistake
-- Detect mistakes: multiplier drops to 1x, a phrase loses its glow, a missing key press
-- The optimizer can start from any state (time, bar, multiplier, remaining phrases)
-- The nearest activation is locked, only the rest is re-planned; the overlay shows "plan changed"
+- *(done)* Mistakes from the **multiplier ring** (its arc fills with every note and empties on a miss, 1x included), not from key
+  presses: Python and C# find the same misses on 5 videos (Die With A Smile 1 = the results screen, Basket Case broken on
+  purpose 3, the flawless ones 0)
+- *(done)* The optimizer starts from any state (time, bar, streak, lost phrases, a running activation); the C# port in the
+  overlay gives the same plans as Python on 13 songs (1,989 plans, 0 differences), 1-28 ms a plan
+- *(done)* An activation running or due within 1.5 s is kept, the rest is re-planned; the overlay shows "plan changed"; the
+  report lists the misses and the plan changes
+- In game: the ring during Overdrive, the whole loop with misses on purpose; the bar read from the screen as a check (not yet)
 - Live prediction of the final score and an after-song breakdown (where points were lost)
 - **Verify:** break a phrase on purpose and check that the new plan matches the reached score
 

@@ -11,6 +11,7 @@ import os
 import numpy as np
 
 from ..runtime import resource_dir, setup_output
+from .ring import geometry, mult_region, ring_points, sample
 from .signals import VideoConfig, frame_state
 from .source import FcapWriter, VideoSource, crop_region
 
@@ -40,10 +41,14 @@ def convert(video: str, out: str, cfg: VideoConfig, progress: bool = True, lanes
     if not regions:
         raise ValueError("video_config.json has no capture_regions")
     src = VideoSource(video)
+    mult = mult_region(cfg)                    # the multiplier ring: packed samples, not a strip (ring.py)
+    pts = ring_points(geometry(cfg)) if mult else None
+    head = [mult if mult and r["id"] == mult["id"] else {k: r[k] for k in ("id", "name", "y0", "y1", "x0", "x1", "step")}
+            for r in regions]
     last = {r["id"]: -1e9 for r in regions}
     count = {r["id"]: 0 for r in regions}
     gone_since, seen, n = None, False, 0
-    with FcapWriter(out, [{k: r[k] for k in ("id", "name", "y0", "y1", "x0", "x1", "step")} for r in regions + [LANES] * lanes]) as w:
+    with FcapWriter(out, head + [LANES] * lanes) as w:
         prev = -1e9
         for t, frame in src.frames():
             if t <= prev:                       # OpenCV gives the last frame time 0: keep the clock increasing
@@ -63,7 +68,7 @@ def convert(video: str, out: str, cfg: VideoConfig, progress: bool = True, lanes
                 fps = r.get("fps", 0)
                 if fps and t - last[r["id"]] < 1.0 / fps - 1e-6:
                     continue
-                w.write(r["id"], t, crop_region(frame, r))
+                w.write(r["id"], t, sample(frame, pts) if mult and r["id"] == mult["id"] else crop_region(frame, r))
                 last[r["id"]] = t
                 count[r["id"]] += 1
             if lanes:

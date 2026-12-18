@@ -32,6 +32,10 @@ public class CapRegion
     public double Last = -1e9;
     public int Rows { get { return (Y1 - Y0 + Step - 1) / Step; } }
     public int Bytes { get { return Rows * (X1 - X0) * 3; } }
+    // packed samples (the multiplier ring, Ring.cs): not a strip of the screen; Box is read, the pixels Points (x, y, x, y ...)
+    // are picked out of it into one row of X1 samples
+    public int[] Points; public CapRegion Box; public MultRing.Geo Ring;
+    public CapRegion Screen { get { return Box ?? this; } }      // the part of the screen it needs
 }
 
 public interface IScreenSource : IDisposable
@@ -460,10 +464,11 @@ public class GameWindow
 
     public bool Shows(CapRegion r, double t)         // the strip shows the game and nothing else (three points of it)
     {
+        int id = r.Id; r = r.Screen;
         int y = (r.Y0 + r.Y1) / 2; bool ok = Known;
         for (int i = 0; i < 3 && ok; i++) ok = At(r.X0 + 2 + i * (r.X1 - r.X0 - 4) / 2, y) == game;
-        if (!ok) covered[r.Id] = t;
-        double last; return ok && !(covered.TryGetValue(r.Id, out last) && t - last < BackS);
+        if (!ok) covered[id] = t;
+        double last; return ok && !(covered.TryGetValue(id, out last) && t - last < BackS);
     }
 }
 
@@ -491,6 +496,8 @@ public class Recorder
     public long BytesIn; public string LastError = "";
     public volatile int Rings = -1;
     public LiveOnsets Live; public int LiveRegion = -1;      // screen sync: notes found live in this region
+    public MultRing Mult;                                    // the multiplier ring (misses), read every frame
+    byte[] boxBuf;
     public CapRegion Lanes; public Action<double, byte[]> OnLanes; public Func<bool> LanesOn; byte[] laneBuf;   // the whole lanes (Highway.cs)
     readonly bool saveLanes;       // takes keep the lanes' columns (Highway.Saved) while the highway is on
     public Func<bool> LanesNow;    // ... and this says yes (the automatic mode: while a song is learned); null = always
@@ -509,6 +516,16 @@ public class Recorder
     public Action<double> SongStart;                 // (t) on the capture thread, the take is open
     public Action<double, bool> SongEnd;             // (t, dropped: no note was seen); the take stays open for the results
     public Action<double> Tick;                      // ~5 times a second, after the strips below were read
+    // the Overdrive bar under the hit line, 0..1 (25 % a phrase), read 10 times a second; -1 = not read yet (as signals.od_fill)
+    public volatile float OdBar = -1; double barT = double.NegativeInfinity;
+    static float BarFill(byte[] d, CapRegion r)
+    {
+        int w = r.X1 - r.X0, rows = d.Length / (3 * Math.Max(1, w)), n = 0;
+        for (int y = 0; y < rows; y++)
+            for (int x = 0, k = y * w * 3; x < w; x++, k += 3)
+                if (d[k + 2] > 180 && d[k + 1] > 80 && d[k + 1] < 210 && d[k] < 100) n++;
+        return rows == 0 ? -1 : Math.Min(1f, (float)n / rows / w);
+    }
     public Action<string, string> TakeClosed;        // (path, mode) on the take's writer thread, the file is closed
     public volatile string TakeMode;                 // written into the take when it closes ("learn" / "play" / "drop")
     public volatile byte[] HudText, HudInstrument, Results;   // the latest strips (BGR), for the overlay's OCR
@@ -545,7 +562,7 @@ public class Recorder
     {
         if (Live != null && RingRegion != null) Live.Gate = () => Rings >= MinRings;
         var dx = src as DxgiSource;
-        if (dx != null) { var all = new List<CapRegion>(regions); if (Lanes != null) all.Add(Lanes); dx.SetRegions(all); }
+        if (dx != null) { var all = new List<CapRegion>(Array.ConvertAll(regions, r => r.Screen)); if (Lanes != null) all.Add(Lanes); dx.SetRegions(all); }
         running = true;
         capT = new Thread(CaptureLoop); capT.IsBackground = true; capT.Priority = ThreadPriority.AboveNormal; capT.Start();
     }
@@ -611,6 +628,17 @@ public class Recorder
 
     bool Ours(CapRegion r) { return game == null || game.Shows(r, LastT); }
 
+    // a strip, or packed samples: from the screen picked out of their box; a replay holds them packed already
+    void ReadRegion(CapRegion r, byte[] dst)
+    {
+        if (r.Box == null || src is FcapReplay) { src.Read(r, dst); return; }
+        var b = r.Box; int w = b.X1 - b.X0;
+        if (boxBuf == null || boxBuf.Length < b.Bytes) boxBuf = new byte[b.Bytes];
+        src.Read(b, boxBuf);
+        for (int i = 0, k = 0; i + 1 < r.Points.Length; i += 2, k += 3)
+            Buffer.BlockCopy(boxBuf, (((r.Points[i + 1] - b.Y0) / b.Step) * w + r.Points[i] - b.X0) * 3, dst, k, 3);
+    }
+
     // automatic mode: look at the HUD and the pause menu a few times a second, let Watch start and end the takes
     void WatchSongs(double t)
     {
@@ -655,16 +683,19 @@ public class Recorder
                 bool rec = take != null;
                 foreach (var r in regions)
                 {
-                    bool live = Live != null && r.Id == LiveRegion;
-                    if (!rec && !live) continue;
+                    bool mult = Mult != null && r == Mult.Region, live = Live != null && r.Id == LiveRegion;
+                    bool bar = r.Name == "od_bar" && t - barT >= 0.1;
+                    if (!rec && !live && !mult && !bar) continue;
                     bool keep = rec && !((r.When == 1 && !on) || (r.When == 2 && !after))
                         && !(r.MaxRecords > 0 && r.Count >= r.MaxRecords) && !(r.Fps > 0 && t - r.Last < 1.0 / r.Fps - 1e-6);
                     // text is recorded only from the game's window, after the song nothing at all is recorded from another one
                     if (keep && (after || r.Name.StartsWith("hud") || r == ResultsRegion || r == PauseTabRegion) && !Ours(r)) keep = false;
-                    if (!keep && !live) continue;
+                    if (!keep && !live && !mult && !bar) continue;
                     var data = new byte[r.Bytes];
-                    src.Read(r, data);
+                    ReadRegion(r, data);
+                    if (bar) { barT = t; OdBar = BarFill(data, r); }
                     if (live) Live.Feed(t, data, r.X1 - r.X0, r.Rows);
+                    if (mult) Mult.Feed(t, data, Rings >= MinRings, Paused);
                     if (!keep) continue;
                     var b = new byte[9 + r.Bytes];
                     b[0] = (byte)r.Id; BitConverter.GetBytes(t).CopyTo(b, 1);
