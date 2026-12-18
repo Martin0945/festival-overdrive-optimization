@@ -180,7 +180,7 @@ public class OdOverlay : Form
         {
             plan = p; nt = p.NoteT; nl = p.NoteL; noteMask = p.NoteMask; aT = p.T; aLo = p.Lo; aHi = p.Hi; aPrevT = p.PrevT; aPrevL = p.PrevL;
             aNextT = p.NextT; aNextL = p.NextL; aEnd = p.End; aSpb = p.Spb; aHold = p.Hold; logDir = p.Dir; planFile = Path.GetFileName(p.JsonFile);
-            t0 = double.NaN; corr = 0; raw.Clear(); hist.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0; locked = false; screenSeen = false; wrongLock = 0;
+            t0 = double.NaN; corr = 0; raw.Clear(); hist.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0; locked = false; screenSeen = false; wrongLock = 0; afterPause = false; pauseFrom = double.NaN;
             rp = null; missS = double.NegativeInfinity; barBase = 0; barBaseS = double.NegativeInfinity; barRaw = -1; lostNow.Clear(); misses.Clear(); changes.Clear(); changedS = double.NaN; flawless = p;
             if (withCues && p.Chart != null)
                 try { rp = Replan.FromJson(p.Chart); }
@@ -387,7 +387,7 @@ public class OdOverlay : Form
             {
                 if (state != Fixed) { AutoF8(ts); return; }
                 if (armed && !double.IsNaN(t0)) Save();
-                armed = true; t0 = double.NaN; corr = 0; raw.Clear(); hist.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0; locked = false; screenSeen = false; wrongLock = 0;
+                armed = true; t0 = double.NaN; corr = 0; raw.Clear(); hist.Clear(); odPress.Clear(); log.Clear(); saved = false; cueIdx = 0; locked = false; screenSeen = false; wrongLock = 0; afterPause = false; pauseFrom = double.NaN;
                 return;
             }
             if (vk == AgainVk && vk != odVk && Array.IndexOf(laneVk, vk) < 0) { if (state != Fixed) StartOver(ts); return; }
@@ -517,6 +517,53 @@ public class OdOverlay : Form
     }
 
     int wrongLock;
+
+    // ---- the pause menu: resumed, or the song started over from it (the game's "Restart", without F9)
+    // After the pause the first PostNotes screen notes on the highway are fitted twice: the song going on (the clock moved by the pause,
+    // a few seconds back for the countdown) and the song from its start (+-3 s). The start wins with 7 of 10 notes and 3 more
+    // than going on: the advice starts over with the flawless plan, as after F9. Otherwise the clock takes the best offset.
+    const int PostNotes = 10;
+    double pauseFrom = double.NaN, pauseLen; bool afterPause;
+    readonly List<KeyValuePair<double, int>> post = new List<KeyValuePair<double, int>>();     // screen notes after the pause
+    void WatchPause(double t)      // inside lk, ~5 times a second
+    {
+        if (state != Advice || !armed || double.IsNaN(t0) || Cap == null) { pauseFrom = double.NaN; return; }
+        if (Cap.Paused) { if (double.IsNaN(pauseFrom)) { pauseFrom = t; Say(t, "Pause menu"); } return; }
+        if (double.IsNaN(pauseFrom)) return;
+        pauseLen = t - pauseFrom; pauseFrom = double.NaN; afterPause = true; post.Clear();
+        Say(t, string.Format(CultureInfo.InvariantCulture, "Pause menu closed after {0:0.0} s", pauseLen));
+    }
+
+    int PostFit(double o) { int n = 0; foreach (var p in post) if (LaneMatch(p.Key + TravelS - t0 - o, p.Value, null)) n++; return n; }
+    bool AfterPause()              // inside lk, from PostNotes notes on; true = the song was started over
+    {
+        double oR = corr; int nR = -1;
+        for (double o = corr - 4; o <= corr + pauseLen + 2; o += 0.01) { int n = PostFit(o); if (n > nR) { nR = n; oR = o; } }
+        double o0 = post[0].Key + TravelS - t0 - nt[0], oS = o0; int nS = -1;
+        for (double o = o0 - 3; o <= o0 + 3; o += 0.01) { int n = PostFit(o); if (n > nS) { nS = n; oS = o; } }
+        int need = (int)Math.Ceiling(0.7 * post.Count);
+        if (nS >= need && nS >= nR + 3 && Math.Abs(oS - oR) > 1)
+        {
+            afterPause = false;
+            Say(post[0].Key, string.Format(CultureInfo.InvariantCulture, "The song was started over from the pause menu ({0} of {1} notes fit its start, {2} the song going on): the advice starts over", nS, post.Count, nR));
+            var notes = new List<KeyValuePair<double, int>>(post);
+            SetPlan(flawless, true);                         // t0 = NaN: the first of these notes sets the clock again
+            foreach (var p in notes) ScreenNote(p.Key, p.Value);
+            return true;
+        }
+        if (nR >= need && nR >= nS + 3)
+        {   // the song went on
+            afterPause = false;
+            if (Math.Abs(oR - corr) > 0.3)
+            {   // the pause moved the clock
+                hist.Clear(); foreach (var p in post) hist.Add(new KeyValuePair<double, int>(p.Key + TravelS - t0, p.Value));
+                Say(post[0].Key, string.Format(CultureInfo.InvariantCulture, "After the pause the notes fit {0:+0.00;-0.00} s off: the clock is moved", oR - corr));
+                corr = oR; Resync();
+            }
+        }
+        else if (post.Count >= 30) afterPause = false;        // undecided: left to the usual sync
+        return false;
+    }
     // the best offset within 8 s of `around` (10 ms steps), or the best one at least 0.3 s away from `away`
     void Wide(double around, ref double bestO, ref int bestN, double away = double.NaN)
     {
@@ -571,6 +618,11 @@ public class OdOverlay : Form
             screenSeen = true; hist.Clear(); locked = false;
         }
         if (double.IsNaN(t0)) { t0 = hit; return; }                 // first note of the song
+        if (afterPause && Cap != null && Cap.Rings >= Cap.MinRings)      // flashes before the highway is back are no notes
+        {
+            post.Add(new KeyValuePair<double, int>(ts, lane));
+            if (post.Count >= PostNotes && AfterPause()) return;      // started over: these notes are in the new clock already
+        }
         hist.Add(new KeyValuePair<double, int>(hit - t0, lane));
         if (hist.Count > 24) hist.RemoveAt(0);
         Resync();
@@ -741,6 +793,7 @@ public class OdOverlay : Form
                 var kk = ReplayKeys[keyIdx++]; int vk = (int)kk[1];
                 if (kk[2] > 0 && (vk == odVk || Array.IndexOf(laneVk, vk) >= 0)) OnPress(vk, kk[0] + TimeShift);
             }
+            WatchPause(t);
             CheckBar(t);
             job = EndCheck(t);
             if (job == null && (Naming || state == Learning && hudTexts.Count < 6) && Cap.Rings >= Cap.MinRings && OcrOn && Cap.HasHudText && t - ocrT >= 1.0 && t - songT < 40)

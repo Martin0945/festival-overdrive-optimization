@@ -46,7 +46,9 @@ public class MainForm : Form
     readonly CheckBox sound = Check("Count-in sounds"), compact = Check("Small, beside the highway"), marks = Check("Mark the Overdrive note"), logs = Check("Save everything the program does"),
         badge = Check("Show \u201Cnew plan\u201D when the plan changes");
     readonly TrackBar volume = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, SmallChange = 5, LargeChange = 10, AutoSize = false, Size = new Size(Px(250), Px(28)) };
-    readonly Button move = Dark.Button("Move it"), center = Dark.Button("Default place"), add = Dark.Button("Choose a video ..."), openLogs = Dark.Button("Open the logs");
+    readonly Button move = Dark.Button("Move it"), center = Dark.Button("Default place"), add = Dark.Button("Choose a video ..."), openLogs = Dark.Button("Open the logs"),
+        cleanUp = Dark.Button("Clean up");
+    readonly Label recSize = new Label { AutoSize = true, ForeColor = Dark.Dim, Font = new Font("Segoe UI", 9), Margin = new Padding(Px(3), Px(8), Px(3), Px(3)) };
     string note = ""; bool noteBad;                     // about the last change, shown in the header while the settings are open
 
     static readonly string[] PlanNames = { "Balanced", "Highest score", "Calm moments only" };      // robust, best, safe
@@ -153,7 +155,7 @@ public class MainForm : Form
             k.Leave += (s, e) => { k.BackColor = Dark.Raised; Note("", false); };
             k.TextChanged += Changed;
         }
-        foreach (var b in new[] { move, center, add, openLogs }) b.Margin = new Padding(Px(3), Px(2), Px(5), Px(3));
+        foreach (var b in new[] { move, center, add, openLogs, cleanUp }) b.Margin = new Padding(Px(3), Px(2), Px(5), Px(3));
         row("Advice", advice).FlowDirection = FlowDirection.TopDown; advice[0].Margin = new Padding(Px(3), Px(7), Px(3), Px(3));
         row("Lane keys", new Control[] { keys[0], keys[1], keys[2], keys[3], keys[4] });
         row("Overdrive key", new Control[] { keys[5] });
@@ -162,6 +164,8 @@ public class MainForm : Form
         row("Add a song", new Control[] { add });
         var size = new Label { Text = "For finding a problem, about 50 MB a song with the recordings.", AutoSize = true, ForeColor = Dark.Dim, Font = new Font("Segoe UI", 9) };
         var logRow = row("Log mode", new Control[] { logs, openLogs, size }); logRow.SetFlowBreak(openLogs, true);
+        var recRow = row("Recordings", new Control[] { cleanUp, recSize }); recRow.SetFlowBreak(cleanUp, true);
+        cleanUp.Click += (s, e) => CleanUp();
         settingsPage.Controls.Add(t);
         foreach (var a in advice) a.CheckedChanged += Changed; sound.CheckedChanged += Changed; compact.CheckedChanged += Changed; marks.CheckedChanged += Changed; badge.CheckedChanged += Changed; logs.CheckedChanged += Changed; volume.ValueChanged += Changed;
         move.Click += (s, e) => MoveOverlay(); add.Click += (s, e) => AddVideo();
@@ -387,6 +391,64 @@ public class MainForm : Form
         keys[5].Text = o.OdKey; sound.Checked = o.Sound; compact.Checked = o.Compact; marks.Checked = o.Marks; badge.Checked = o.PlanBadge; logs.Checked = o.KeepLog;
         volume.Value = Math.Max(0, Math.Min(100, (int)Math.Round(o.Volume * 100))); advice[o.Safe ? 2 : o.Best ? 1 : 0].Checked = true;
         filling = false;
+        ShowRecordings();
+    }
+
+    // ---- the screen recordings: a learned song keeps the takes listed in its plan.txt ("Learn captures: ..."), needed to
+    // merge a later take. The others (runs in Log mode, replaced or broken takes of deleted songs, capture tests) are not
+    // needed by anything; Clean up moves them to the Recycle Bin. Videos and other files are never touched.
+    List<FileInfo> Unneeded(out long all)
+    {
+        all = 0; var r = new List<FileInfo>();
+        var dir = new DirectoryInfo(set.Opt.TakesPath);
+        if (!dir.Exists) return r;
+        var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (Directory.Exists(set.Opt.SongsPath))
+            foreach (var d in Directory.GetDirectories(set.Opt.SongsPath))
+            {
+                string p = Path.Combine(d, "plan.txt");
+                if (!File.Exists(p)) continue;
+                try
+                {
+                    foreach (var l in File.ReadAllLines(p))
+                        if (l.StartsWith("Learn captures: ")) foreach (var x in l.Substring(16).Split(',')) listed.Add(x.Trim());
+                }
+                catch (IOException) { }
+            }
+        var young = DateTime.Now.AddMinutes(-30);           // a take being recorded or waiting for its analysis
+        foreach (var f in dir.GetFiles())
+        {
+            all += f.Length;
+            if (f.Name.StartsWith("live_", StringComparison.OrdinalIgnoreCase) && f.Extension.Equals(".fcap", StringComparison.OrdinalIgnoreCase)
+                && !listed.Contains(f.Name) && f.LastWriteTime < young) r.Add(f);
+        }
+        return r;
+    }
+
+    static string Bytes(long b) { return b >= 1L << 30 ? (b / (double)(1L << 30)).ToString("0.0", CultureInfo.InvariantCulture) + " GB" : (b >> 20) + " MB"; }
+
+    void ShowRecordings()
+    {
+        long all; var u = Unneeded(out all); long free = 0; foreach (var f in u) free += f.Length;
+        recSize.Text = u.Count == 0 ? Bytes(all) + ", all of it needed by your songs or your own files."
+            : Bytes(all) + ", of it " + Bytes(free) + " (" + u.Count + (u.Count == 1 ? " recording" : " recordings") + ") no song needs.";
+        cleanUp.Enabled = u.Count > 0;
+    }
+
+    void CleanUp()
+    {
+        if (Analyses.Pending > 0) { MessageBox.Show(this, "A song is being analysed. Try again when it is done.", "Festival OD"); return; }
+        long all; var u = Unneeded(out all); long free = 0; foreach (var f in u) free += f.Length;
+        if (u.Count == 0) { ShowRecordings(); return; }
+        if (MessageBox.Show(this, "Move " + u.Count + (u.Count == 1 ? " recording" : " recordings") + " (" + Bytes(free) + ") to the Recycle Bin?\n\n"
+            + "No song needs them: runs in Log mode, older takes and tests. The takes of your songs stay.", "Clean up the recordings",
+            MessageBoxButtons.OKCancel, MessageBoxIcon.None, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+        int n = 0;
+        foreach (var f in u)
+            try { FileIO.FileSystem.DeleteFile(f.FullName, FileIO.UIOption.OnlyErrorDialogs, FileIO.RecycleOption.SendToRecycleBin); n++; }
+            catch (Exception e) { Log.Line("Not deleted: " + f.Name + ": " + e.Message); }
+        Log.Line("Moved " + n + " recordings to the Recycle Bin (" + Bytes(free) + ")");
+        ShowRecordings(); Note("Moved " + n + (n == 1 ? " recording" : " recordings") + " to the Recycle Bin.", false);
     }
 
     void ApplySettings()
@@ -446,15 +508,16 @@ public class MainForm : Form
         int i = 0; var t = new Timer { Interval = 1200 };
         t.Tick += (s, e) =>
         {
-            if (i < 3)          // the songs, the search (a word of the second song's title), the settings
+            if (i < 4)          // the songs, the search (a word of the second song's title), the settings, their end
             {
                 using (var b = new Bitmap(Width, Height))
                 {
                     DrawToBitmap(b, new Rectangle(0, 0, Width, Height));
-                    b.Save(test.DemoShot + new[] { "_songs.png", "_search.png", "_settings.png" }[i], ImageFormat.Png);
+                    b.Save(test.DemoShot + new[] { "_songs.png", "_search.png", "_settings.png", "_settings_end.png" }[i], ImageFormat.Png);
                 }
                 if (++i == 1 && allRows.Count > 1) search.Text = allRows[1].Title.Split(' ')[0].ToLowerInvariant();
                 if (i == 2) { search.Text = ""; ShowPage(settingsPage); }
+                if (i == 3) settingsPage.ScrollControlIntoView(recSize);
             }
             else if (test.Replay == "" || mode == null) { t.Stop(); Quit(); }
         };

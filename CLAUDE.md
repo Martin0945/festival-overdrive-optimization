@@ -116,8 +116,17 @@ error), max_multiplier 6. Its `instruments` section overrides per instrument (`R
 instrument comes from the HUD; `.mid` input: `--instrument`): **Lead** 4x, 33.34 per note, **12.10 per hold beat**
 (half of Tap Vocals) – fit of 61 HUD score samples of the flawless Sunflower run (53 % Perfect), within 0.7 % after
 the first samples; base model 48,170 vs game 48,059. Drums: 4x, points not measured; Bass: not measured. The scoring document's 30 / 12 / 1 is wrong.
-The model is within about ±2 % of played runs; the cause of the error is unknown (Good < Perfect was tested on Basket
-Case and is NOT confirmed). To find it: record a run with Overdrive and compare the score after every activation.
+**A note gives exactly 30 (Good) or 36 (Perfect) x the multiplier** (Tap Vocals, measured 2026-12-18 from the HUD score around
+84 single taps on Misery Business and Basket Case: every one 30.0 or 36.0 x mult, nothing else; the same as a Reddit table
+of r/FortniteFestival). So the fitted 34.49 a note is the mean of a ~75 % Perfect run; at the usual 46-59 % Perfect the notes are
+worth 32.8-33.5, which explains most of the game being 1.6-3 % below the model (Basket Case 46 % Perfect -3.0 %, 59 % -0.8 %).
+Not changed in config.json yet (the user's earlier choice: Perfect/Good not distinguished).
+**Hold points are per beat, not per second** (checked 2026-12-18 on the videos: HUD score read by digit templates just before
+and after every hold with no other hold in it, taps inside subtracted, Overdrive windows left out): Tap Vocals on 5 songs at
+130-173 BPM, 72 holds, the tail gives 24.3-27.8 per beat (one line: 26.6 x beats - 4), per second it would be 53-78 and grow with
+the tempo; Sunflower (Lead, 90 BPM, 9 holds) 13.0 per beat (config 12.10). 4 Raws left out (5 short holds at 1x, too noisy).
+The model is within about ±2 % of played runs; the error comes mostly from Perfect (36) vs Good (30), see above (an earlier test on Basket
+Case had not shown it).
 Played runs with the overlay (2026-12-03, `--log`; "model" = the chart scored with the logged Overdrive presses, so the
 press timing is taken out – it cost 0 to 0.3 %): Die With A Smile best plan 155,407 vs model 158,007 (−1.6 %, 54 %
 Perfect); Basket Case best plan 64,612 vs 66,592 (−3.0 %, 46 % Perfect; the earlier run with 59 % Perfect was
@@ -304,7 +313,16 @@ changes measure numbers.
 - Not handled: learning from a run with Overdrive. Measured on the Alien Boy plan run against the video: 13 of
   the 14 missing notes are inside Overdrive windows, all in the outer lanes; glowing notes are paler there
   (whiteness 0.78 → 0.42, 4 read as not glowing); the bar check is void because the bar drains. Also not
-  handled: two difficulties of one song and instrument (one folder), a song restarted from the pause menu without F9.
+  handled: two difficulties of one song and instrument (one folder).
+- **Restart from the pause menu** (2026-12-18, NOT tried in game): in Advice the pause menu is watched (`WatchPause`); after it the first
+  10 screen notes on the highway (more, up to 30, while undecided) are fitted to the song going on (the clock moved by the pause) and to
+  the song's start (+-3 s). The start wins with 70 % of the notes and 3 more than going on: the advice starts over with the flawless
+  plan, as after F9; going on moves the clock when needed. Test: `tofcap` pieces spliced (basket_case_failed paused at 55 s, then
+  the song from its start: "started over", the misses at the same song times as the first time; basket_case with that pause put in
+  at 60 s: "the clock is moved +1.24 s", song end 1.3 s later); 5 game takes and Misery Business: nothing.
+- **Clean up** (settings, Recordings): the size of `recordings\` and of the `live_*.fcap` no song lists in its plan.txt
+  ("Learn captures"), older than 30 min; the button moves those to the Recycle Bin (asks first, not during an analysis). Videos and
+  other files stay. On 2026-12-18: 3.3 GB, 1.2 GB (28 takes) not needed.
 
 ## Frame on the highway (v0.9; measured 2026-12-17 on the 1080p videos, track speed 1)
 - Perspective: a note crossing the scan row (y 640) at time 0 is at `y = -26 + 1018.46 / (1.5292 - t)`; fit of rows 450-780 on
