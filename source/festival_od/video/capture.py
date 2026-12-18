@@ -10,11 +10,17 @@ from .source import open_source
 
 
 def read_colors(path: str, cfg: VideoConfig, start_s: float = 0.0, end_s: Optional[float] = None,
-                progress: bool = True) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+                progress: bool = True, lanes: Optional[list] = None) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """-> (times, narrow lane colours, wide lane colours, per-frame (rings, pause, Overdrive bar fill) state, lane
     profiles).
-    `path`: a screen recording or a live capture (.fcap)."""
+    `path`: a screen recording or a live capture (.fcap). `lanes`: a list that gets the capture's lanes' columns
+    (highway.lanes_of) if it keeps them, None if they were dropped after they added nothing."""
     src = open_source(path)
+    if lanes is not None:
+        from .highway import lanes_of
+        got = lanes_of(src)
+        if got is not None or getattr(src, "header", {}).get("highway_added") is not None:
+            lanes.append(got)
     stamps: List[float] = []
     cols: List[np.ndarray] = []
     wides: List[np.ndarray] = []

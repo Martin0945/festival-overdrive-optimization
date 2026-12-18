@@ -493,6 +493,7 @@ public class Recorder
     public LiveOnsets Live; public int LiveRegion = -1;      // screen sync: notes found live in this region
     public CapRegion Lanes; public Action<double, byte[]> OnLanes; public Func<bool> LanesOn; byte[] laneBuf;   // the whole lanes (Highway.cs)
     readonly bool saveLanes;       // takes keep the lanes' columns (Highway.Saved) while the highway is on
+    public Func<bool> LanesNow;    // ... and this says yes (the automatic mode: while a song is learned); null = always
     public bool NoDrop;            // a replay faster than real time: wait for the writer instead of dropping strips
     public bool Seen { get { return seen; } }
     public string Method { get { return src.Method; } }
@@ -671,7 +672,7 @@ public class Recorder
                     r.Last = t; r.Count++;
                     Add(b);
                 }
-                bool track = OnLanes != null && LanesOn(), save = saveLanes && rec && on;
+                bool track = OnLanes != null && LanesOn(), save = saveLanes && rec && on && (LanesNow == null || LanesNow());
                 if (Lanes != null && (track || save))
                 {
                     if (laneBuf == null) laneBuf = new byte[Lanes.Bytes];

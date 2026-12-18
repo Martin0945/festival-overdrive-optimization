@@ -15,6 +15,7 @@ from __future__ import annotations
 import bisect
 import gzip
 import json
+import os
 import struct
 import zlib
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
@@ -57,6 +58,51 @@ def region_shape(r: dict) -> Tuple[int, int, int]:
 
 def crop_region(frame: np.ndarray, r: dict) -> np.ndarray:
     return frame[r["y0"]:r["y1"]:r.get("step", 1), r["x0"]:r["x1"]]
+
+
+def fcap_header(path: str) -> dict:
+    """The header line of a capture, without reading the rest (the notes the overlay adds at the end are not in it)."""
+    with gzip.open(path, "rb") as f:
+        return json.loads(f.readline())
+
+
+def has_highway(path: str) -> bool:
+    """A capture keeps the lanes' columns, or kept them until they added nothing (highway_added)."""
+    try:
+        head = fcap_header(path)
+    except (OSError, ValueError, EOFError):
+        return False
+    return "highway_added" in head or any(r.get("name") == "lanes" for r in head.get("regions", []))
+
+
+def drop_region(path: str, name: str, **header) -> int:
+    """Rewrites a capture without the records of region `name` (keys and notes stay), `header` added to its header.
+    -> bytes saved."""
+    raw = read_gzip(path)
+    nl = raw.find(b"\n")
+    head = json.loads(raw[:nl])
+    drop = {r["id"] for r in head["regions"] if r["name"] == name}
+    size = {r["id"]: int(np.prod(region_shape(r))) for r in head["regions"]}
+    head["regions"] = [r for r in head["regions"] if r["id"] not in drop]
+    head.update(header)
+    before = os.path.getsize(path)
+    tmp = path + ".tmp"
+    with gzip.open(tmp, "wb", compresslevel=1) as f:
+        f.write((json.dumps(head) + "\n").encode())
+        pos, n, start = nl + 1, len(raw), nl + 1
+        while pos + _HEAD.size <= n:
+            rid = raw[pos]
+            k = _HEAD.size + (_KEY.size if rid == KEY_ID else _LEN.size + _LEN.unpack_from(raw, pos + _HEAD.size)[0]
+                              if rid == NOTE_ID else size.get(rid, 0))
+            if rid not in size and rid not in (KEY_ID, NOTE_ID) or pos + k > n:
+                break
+            if rid in drop:
+                f.write(raw[start:pos])
+                start = pos + k
+            pos += k
+        f.write(raw[start:pos])
+    os.replace(tmp, path)
+    return before - os.path.getsize(path)
 
 
 class FcapWriter:

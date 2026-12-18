@@ -847,5 +847,120 @@ class Platforms(unittest.TestCase):
             self.assertEqual(rel_path("songs"), os.path.abspath("songs"))
 
 
+class Highway(unittest.TestCase):
+    """Notes from the lanes' columns a learned take keeps (highway.py)."""
+
+    def columns(self, notes, speed=1.0, fps=100.0, dur=4.0):
+        """Made-up columns: dark highway, notes as 28 px tall gold gems with a white rim and a shadow under it."""
+        import numpy as np
+        from festival_od.video.signals import VideoConfig
+        view = VideoConfig.load(os.path.join(os.path.dirname(__file__), "..", "video", "video_config.json")).highway_view
+        h, a = view["horizon"], view["a"]
+        t = np.arange(0, dur, 1 / fps)
+        cols = np.full((len(t), 172, 5, 2, 3), 20, np.uint8)
+        ys = 450 + 2 * np.arange(172)
+        for lane, t0, glow in notes:
+            for k, tk in enumerate(t):
+                y = h + a / (a / (640 - h) - (tk - t0) * speed)          # the rim's row
+                if not 450 <= y < 800:
+                    continue
+                size = 28 * (y - h) / (640 - h)
+                body = (ys > y - size) & (ys <= y)
+                cols[k, body, lane, :, :] = (230, 235, 240) if glow else (36, 135, 181)
+                cols[k, (ys > y - 4) & (ys <= y), lane, :, :] = (160, 230, 250)
+                cols[k, (ys > y) & (ys <= y + 4), lane, :, :] = 5
+        return t, cols, VideoConfig.load(os.path.join(os.path.dirname(__file__), "..", "video", "video_config.json"))
+
+    def test_close_notes_are_found_with_their_glow(self):
+        from festival_od.video.highway import lane_heads
+        notes = [(1, 1.50, False), (1, 1.59, False), (1, 1.70, True), (3, 2.20, False), (3, 2.29, True)]
+        t, cols, cfg = self.columns(notes)
+        heads, speed = lane_heads(t, cols, cfg)
+        self.assertAlmostEqual(speed, 1.0, delta=0.04)
+        for lane in (1, 3):
+            want = [(t0, g) for l, t0, g in notes if l == lane]
+            got = heads[lane]
+            self.assertEqual(len(got), len(want), got)
+            for (t0, g), (u, votes, white) in zip(want, got):
+                self.assertAlmostEqual(u, t0, delta=0.01)
+                self.assertGreaterEqual(votes, 30)
+                self.assertEqual(white >= 0.68, g)
+
+    def test_another_track_speed(self):
+        from festival_od.video.highway import lane_heads
+        t, cols, cfg = self.columns([(0, 1.5, False), (0, 1.8, False), (2, 2.0, False)], speed=2.0)
+        heads, speed = lane_heads(t, cols, cfg)
+        self.assertAlmostEqual(speed, 2.0, delta=0.08)
+        self.assertEqual([round(u, 2) for u, _, _ in heads[0]], [1.5, 1.8])
+
+    def test_notes_added_only_where_the_scan_row_has_none(self):
+        from festival_od.video.highway import add_heads
+        from festival_od.video.signals import Event
+        import numpy as np
+        events = [Event(time=1.0 + 0.5 * k, fall=1.05 + 0.5 * k, lane=0, white=0.1) for k in range(60)]
+        heads = [[(e.time - 0.03, 70, 0.05) for e in events] + [(5.23, 70, 0.9), (40.0, 70, 0.9)], [], [], [], []]
+        out = add_heads(events, heads, np.arange(0, 32, 0.01), log=lambda *_: None)
+        new = [e for e in out if e not in events]
+        self.assertEqual(len(new), 1)                           # 40.0 s is outside the analysed frames
+        self.assertAlmostEqual(new[0].time, 5.26, delta=0.002)  # shifted onto the scan row's timing
+        self.assertGreaterEqual(new[0].white, 0.6)
+
+    def test_a_lift_lying_on_a_note(self):
+        """A triangle right on a note (bright at the lane's centre only, no shadow) is added where the scan row saw one
+        long pulse; a centre-only run with no note under it (a hold's beam) is not a lift."""
+        import numpy as np
+        from festival_od.video.highway import lane_heads, lane_lifts, add_heads
+        from festival_od.video.signals import Event
+        t, cols, cfg = self.columns([(2, 1.5, True), (2, 2.5, False)])
+        view = cfg.highway_view
+        h, a = view["horizon"], view["a"]
+        ys = 450 + 2 * np.arange(172)
+        for k, tk in enumerate(t):
+            y = h + a / (a / (640 - h) - (tk - 1.5))                      # the note's rim
+            size = 28 * (y - h) / (640 - h)
+            if 450 <= y < 800:
+                cols[k, (ys > y - 2.2 * size) & (ys <= y - size), 2, 1, :] = 235   # the lift, centre column only
+            y = h + a / (a / (640 - h) - (tk - 3.2))                      # a lone centre-only run
+            if 450 <= y < 800:
+                cols[k, (ys > y - size) & (ys <= y), 4, 1, :] = 235
+        heads, speed = lane_heads(t, cols, cfg)
+        lifts = lane_lifts(t, cols, cfg, speed, heads)
+        self.assertEqual([round(u, 1) for u, _ in lifts[2]], [1.6])
+        self.assertEqual(lifts[4], [])
+        events = [Event(time=0.2 + 0.25 * k, fall=0.25 + 0.25 * k, lane=0, white=0.1) for k in range(60)]
+        heads[0] = [(e.time - 0.03, 70, 0.05) for e in events]          # the scan row sees notes 30 ms after the heads
+        events += [Event(time=1.53, fall=1.53, lane=2, white=0.9, length_s=0.15),      # note + lift = one long pulse
+                   Event(time=2.53, fall=2.56, lane=2, white=0.1)]
+        out = add_heads(sorted(events, key=lambda e: e.time), heads, t, lifts=lifts, log=lambda *_: None)
+        new = [e for e in out if e.lift]
+        self.assertEqual(len(new), 1)
+        self.assertAlmostEqual(new[0].time, 1.6, delta=0.03)
+        self.assertGreaterEqual(new[0].white, 0.6)                     # glows with its note
+        self.assertEqual([e.length_s for e in out if e.lane == 2 and not e.lift], [0.0, 0.0])   # the "hold" was two notes
+
+    def test_highway_columns_dropped_from_a_capture(self):
+        import tempfile
+        import numpy as np
+        from festival_od.video.source import FcapSource, FcapWriter, drop_region
+        scan = {"id": 1, "name": "scan", "y0": 640, "y1": 641, "x0": 0, "x1": 4, "step": 1}
+        lanes = {"id": 9, "name": "lanes", "y0": 0, "y1": 1, "x0": 0, "x1": 1720, "step": 1}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "x.fcap")
+            with FcapWriter(path, [scan, lanes], extra={"mode": "auto"}) as w:
+                for k in range(20):
+                    w.write(1, k * 0.01, np.full((1, 4, 3), k, np.uint8))
+                    w.write(9, k * 0.01, np.full((1, 1720, 3), 200, np.uint8))
+                    if k == 5:
+                        w.key(0.05, 68, True)
+                w.note(0.2, {"mode": "learn"})
+            self.assertGreater(drop_region(path, "lanes", highway_added=1), 0)
+            src = FcapSource(path)
+            self.assertEqual([r["name"] for r in src.regions.values()], ["scan"])
+            self.assertEqual(len(src.times[1]), 20)
+            self.assertEqual(src.data[1][7].max(), 7)
+            self.assertEqual(src.keys, [(0.05, 68, True)])
+            self.assertEqual((src.header["mode"], src.header["highway_added"]), ("learn", 1))
+
+
 if __name__ == "__main__":
     unittest.main()

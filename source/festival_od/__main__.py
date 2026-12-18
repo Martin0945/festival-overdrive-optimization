@@ -145,6 +145,7 @@ def run_song(a):
         print_result(folder=name, title=label(info) if info else name, status="failed", message=str(err))
         return 1
     extracted = chart                                     # keeps phrase_info (video times) for the debug image
+    drop_highway(a.chart, take, len(events))
     # round trip through MIDI: the optimizer sees exactly what `python3 -m festival_od chart.mid` would
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
@@ -364,6 +365,17 @@ def tidy_captures(a, plan, good):
                    f"another take): {', '.join(keep)}")
     names = keep + [me] * learn
     return (CAPTURES + ", ".join(names) if names else None), msg
+
+
+def drop_highway(path, take, notes):
+    """A learned take keeps the whole highway (~35 MB) only where it added notes the scan row missed (dense parts).
+    The header keeps how many it added: the take still counts as read with the highway (merging)."""
+    added = getattr(take, "highway_added", None)
+    if added is None or added >= max(3, 0.005 * notes):
+        return
+    from .video.source import drop_region
+    saved = drop_region(path, "lanes", highway_added=added)
+    print(f"Highway: added {added} notes - its columns are removed from the capture ({saved / 1e6:.0f} MB less).")
 
 
 def measure_travel(a, cfg, events, min_presses=30, min_share=0.5, trusted=True):

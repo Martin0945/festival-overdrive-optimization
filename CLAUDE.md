@@ -45,7 +45,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   song has no robust plan), `--best` / `--safe` = those plans, `--json FILE` = that file. F8 get
   ready, F10 close (report). A hold activation is cued at its target time ("press SPACE while holding ...");
   activating during a hold is the user's practice, its exact scoring (hold ticks after the press doubled) is assumed.
-- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (62 tests, all pass, in WSL and with
+- Tests: `python3 -m unittest festival_od.tests.test_video festival_od.tests.test_all` (67 tests, all pass, in WSL and with
   the Windows Python). The
   overlay has no unit tests: replay a capture as the screen, `FestivalOD.exe --replay FILE.fcap --fast --no-sound`
   (prints song start / recognition / end; `--no-ocr` = notes only, `--songs-dir DIR` = other plans, without
@@ -60,7 +60,7 @@ Find where to activate Overdrive for the highest score: video → chart → DP o
   note, window end at a note, earliest moment), `__main__.py` (CLI, whole pipeline).
 - `video/`: `extract.py` (video → Chart: `read_take` = one recording up to its notes and phrases, `chart_of` = chart
   from a take plus the takes to merge), `merge.py` (pairs the notes of two takes), `signals.py` (detection, song states, lifts, chart building, tempo check),
-  `hud.py` + `ocr.ps1` (song name and results screen via Windows OCR), `capture.py`, `midiwriter.py`, `debug.py`,
+  `highway.py` (notes from the lanes' columns of a learned take), `hud.py` + `ocr.ps1` (song name and results screen via Windows OCR), `capture.py`, `midiwriter.py`, `debug.py`,
   `calibrate.py`, `video_config.json`, `source.py` (image source: video or `.fcap`; `press_offset`), `tofcap.py`
   (video → `.fcap` with the live strips, to check the live pipeline without the game).
 - `app/ScreenCap.cs` – live capture for the overlay (v0.6): DXGI Desktop Duplication (GDI BitBlt fallback, ~7 fps, only
@@ -278,8 +278,27 @@ changes measure numbers.
   ragged pulse). So learned takes (`auto` / `learn`) keep the **lanes' columns** since 2026-12-18 (`Highway.Saved`, region `lanes`,
   while the highway is on): per row y 450, 452 ... 792 and lane the mean of the tracker's 3 px column and of 3 px at the lane's centre
   (a lift's triangle is only there), ~30-40 MB more per song. Python skips the region in the picture (`FcapSource.screen`), a replay
-  puts it back for the tracker; nothing reads it for notes yet (next step: notes from the whole highway, the dense parts first).
-  NOT fixed yet. The note travel is no longer saved from a take with a WARNING (these two moved it 316 -> 334 ms; set back to 0.316).
+  puts it back for the tracker. The note travel is no longer saved from a take with a WARNING (these two moved it 316 -> 334 ms).
+- **Notes from the whole highway** (`video/highway.py`, 2026-12-18): a note's bottom rim (B+G+R > 380) with its shadow under it
+  (next row < 0.4 x the rim; a note's inner edges stay above ~0.65), rows y 470-720, mapped through the perspective to the time it
+  crosses the scan row: one note gives the same time within ~7 ms in its ~70 frames (clusters split at 12 ms, >= 30 frames, a weaker
+  one within 50 ms after another is a part of it). The track speed is fitted (sharpest times; Imperial March 0.96, made-up data at
+  2 found). Every scan-row event takes the nearest free head of its lane within 80 ms (after the median shift, +32..+39 ms); a
+  free head is added, unless the event next to it is a single short pulse (<= 60 ms: its own note, glowing notes in lane 4 come
+  ~50 ms late on the scan row) or no event is within 1 s before and after it (flashes in Basket Case's break). Their glow comes from the
+  colour 6-12 px above the rim where the head is at y >= 620 (min/max >= 0.68: glowing 0.71-0.98, others <= 0.10, the red lane
+  0.64). **Lifts lying on a note** (`lane_lifts`): a run bright at the lane's centre only (centre - side > 150, 0.8-2 note
+  heights tall) with a note's body right under it, >= 30 frames, not at a head; added only inside one long scan-row pulse of its
+  lane (note + lift merged there; else the scan row saw the lift itself), glowing like that note. A "hold" with an added note
+  inside it was two notes (its length is dropped: the MIDI round trip lost the note inside, 1024 -> 1012).
+  Imperial March, the two takes with the columns: **1032 and 1034 of 1033** notes, 8 phrases each (the scan row alone: 959 and
+  943; 9 lifts found in both takes were exactly the 9 notes missing). Basket Case and Misery Business through `tofcap --lanes`:
+  nothing added, plans unchanged. A take with the columns is not merged with takes without them (their glow made
+  false 2-note phrases: 14 phrases, 6 lost).
+- The highway is saved only while a song is learned (`Recorder.LanesNow`: the automatic mode's state Learning, from the
+  recognition on - the first 4-20 s of an unknown song are missing; `--learn` always), and the analysis drops it from the take
+  when it added fewer than max(3, 0.5 %) notes (`drop_highway`, `source.drop_region`; the header keeps `highway_added`, so the
+  take still counts as read with the highway).
 - Not handled: learning from a run with Overdrive. Measured on the Alien Boy plan run against the video: 13 of
   the 14 missing notes are inside Overdrive windows, all in the outer lanes; glowing notes are paler there
   (whiteness 0.78 → 0.42, 4 read as not glowing); the bar check is void because the bar drains. Also not

@@ -420,6 +420,7 @@ public class OdOverlay : Form
     void WireAuto()
     {
         state = Waiting;
+        Cap.LanesNow = () => state == Learning;       // the whole highway only for songs being learned (dense lifts), ~35 MB a song
         Cap.Watch = new SongWatch();
         Cap.NewPath = () =>
         {

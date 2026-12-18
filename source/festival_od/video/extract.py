@@ -34,7 +34,8 @@ def read_take(video: str, cfg: VideoConfig, start: float = 0.0, end: Optional[fl
     Raises ValueError when no notes are found."""
     from .capture import read_colors
     log("Reading video ...")
-    times, colors, wide, state, prof = read_colors(video, cfg, start, end)
+    lanes: list = []
+    times, colors, wide, state, prof = read_colors(video, cfg, start, end, lanes=lanes)
     fps = 1.0 / max(1e-9, (times[-1] - times[0]) / (len(times) - 1))
     log(f"{len(times)} frames, {fps:.1f} fps")
     if video.lower().endswith(".fcap"):
@@ -62,6 +63,16 @@ def read_take(video: str, cfg: VideoConfig, start: float = 0.0, end: Optional[fl
     for st in stats:
         log("  lane {lane}: {pulses} pulses  noise {noise_sigma}  thresholds {hi}/{lo}  peak {peak}  "
             "typical note {ref}".format(**st))
+    added = None                                 # notes the highway added; None = the take has no highway columns
+    if lanes and lanes[0] is not None and events:     # the take keeps the whole highway: notes the scan row merged
+        from .highway import lane_heads, lane_lifts, add_heads
+        heads, speed = lane_heads(*lanes[0], cfg)
+        lifts = lane_lifts(*lanes[0], cfg, speed, heads)
+        if abs(speed - 1) > 0.05:
+            log(f"Highway: track speed {speed:.2f}")
+        n = len(events)
+        events = add_heads(events, heads, times, lifts=lifts, log=log)
+        added = len(events) - n
     if grid:
         log(f"Beat grid: {grid['lines']} line candidates, {grid['on_grid'] * 100:.0f}% on the grid, "
             f"period {grid['period']:.4f} s = {grid['bpm']:.2f} BPM (covers {grid['distinct']} different beats)")
@@ -70,7 +81,8 @@ def read_take(video: str, cfg: VideoConfig, start: float = 0.0, end: Optional[fl
     if not events:
         raise ValueError("No notes detected. Check the scan line / lane x-ranges with the 'frame' command.")
     take = SimpleNamespace(video=video, times=times, colors=colors, all_t=all_t, bar=bar, song=song,
-                           beat_lines=beat_lines, grid=grid, events=events, stats=stats)
+                           beat_lines=beat_lines, grid=grid, events=events, stats=stats, highway=bool(lanes),
+                           highway_added=added)
     take.phrases = phrases_of(take, cfg)
     return take
 
@@ -117,10 +129,20 @@ def chart_of(take, cfg: VideoConfig, bpm="auto", tempo_map_file: Optional[str] =
     others = []                                           # (name, [(the phrase as a set of this take's notes, phrase)])
     for m in merge:
         name = os.path.basename(m if isinstance(m, str) else m.video)
+        if getattr(take, "highway", False) and isinstance(m, str) and m.lower().endswith(".fcap"):
+            from .source import has_highway
+            if not has_highway(m):          # known from its header: not read at all (~1.5 min a take)
+                log(f"Other take {name}: not used, it has no highway columns (this take has)")
+                continue
         try:
             other = read_take(m, cfg, log=lambda msg: None) if isinstance(m, str) else m
         except (OSError, ValueError) as err:
             log(f"Other take {name}: not used ({err})")
+            continue
+        if getattr(take, "highway", False) and not getattr(other, "highway", False):
+            # read from the scan row alone it merged close notes, its glow made false phrases (Imperial March: 14
+            # phrases, 6 lost, against 8 whole ones from the highway take)
+            log(f"Other take {name}: not used, it has no highway columns (this take has)")
             continue
         spans, fit = merge_glow(events, other.events, other.phrases)
         if spans is None:
