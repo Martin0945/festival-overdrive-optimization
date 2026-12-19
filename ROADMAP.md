@@ -94,18 +94,20 @@ Every version can be released on its own and verified with one or two runs in th
   overlay gives the same plans as Python on 13 songs (1,989 plans, 0 differences), 1-28 ms a plan
 - *(done)* An activation running or due within 1.5 s is kept, the rest is re-planned; the overlay shows "plan changed"; the
   report lists the misses and the plan changes
-- In game: the ring during Overdrive, the whole loop with misses on purpose; the bar read from the screen as a check (not yet)
-- Live prediction of the final score and an after-song breakdown (where points were lost)
-- **Verify:** break a phrase on purpose and check that the new plan matches the reached score
+- *(done)* In game: the ring during Overdrive (gold, read as lit), misses on purpose, the bar read from the screen as a check
+  (it corrected Bling-Bang-Bang-Born and, before the one-chord phrase fix, Waka Waka)
+- *(dropped, user 2026-12-18)* Live prediction of the final score: the model is ~2 % high because of Perfect (36) vs
+  Good (30) points; this does not change which activation is best
 
 ## v1.0.0 – stable
-- Tested on at least 10 songs (different tempos, 3/4, 6/8, tempo changes, breaks, chords)
-- Score prediction within ±1 % (find the cause of today's ±2 %: record a run with Overdrive and compare the score
-  after every activation)
-- Documentation for new users
+- *(done)* Tested on 17 songs (90-179 BPM, 3/4, tempo changes, breaks, chords, dense lifts; Tap Vocals and Lead)
+- *(done)* The cause of the ~2 % score gap found: a note gives 30 (Good) or 36 (Perfect) x the multiplier
+- *(done)* Restart from the pause menu seen by itself (advice and learning); recordings clean up in the settings
+- *(done)* Documentation for new users (README, README.txt in the zip)
 
 ## After v1.0 (ideas)
 - Risk-aware plans based on the player's frequent mistakes
-- Lead, drums and bass (other multipliers and point values), band play (Overdrive stacking)
+- Drums and bass (point values not measured), band play (Overdrive stacking)
+- Two difficulties of one song and instrument (one folder now); learning from a run with Overdrive
 - Other resolutions and automatic lane detection
 - Squeeze (shifting an activation by milliseconds)

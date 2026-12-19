@@ -599,6 +599,17 @@ public class Recorder
         return t;
     }
 
+    // the song was started over from the pause menu: the take holds the try from `t` on (source.py drops the records before it)
+    public void StartFrom(double t)
+    {
+        var tk = take; if (tk == null) return;
+        byte[] js = Encoding.UTF8.GetBytes("{\"start_from\": " + t.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "}");
+        var rec = new byte[11 + js.Length];
+        rec[0] = 254; BitConverter.GetBytes(t).CopyTo(rec, 1); BitConverter.GetBytes((ushort)js.Length).CopyTo(rec, 9);
+        js.CopyTo(rec, 11);
+        try { tk.Queue.Add(rec); } catch (InvalidOperationException) { }
+    }
+
     // the overlay has what it needs of the song (results seen, or it waited long enough): close the take
     public void CloseTake() { closeReq = true; }
     public void Restart() { restartReq = true; }     // the song is started over: its take is dropped, Watch waits for the new try

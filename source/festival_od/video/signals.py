@@ -741,7 +741,12 @@ def build_chart(events: List[Event], tempo_map, timesig=(4, 4), cfg: Optional[Vi
         nonlocal start, last
         if start is None:
             return
-        if last - start + 1 < cfg.min_phrase_notes:         # lone glowing "notes" are false detections
+        # lone glowing "notes" are false detections; a chord counts by its notes: on Lead one glowing chord can be a whole
+        # phrase (Waka Waka 2026-12-19: the bar jumped +25 % after a lone glowing 2-note chord, four such phrases)
+        # A lone pale chord right behind a chord in the same lanes is its lifts, not a phrase (Imperial March: four such)
+        lifts = last == start and start > 0 and times_s[start] - times_s[start - 1] <= 0.15 \
+            and set(notes[start].lanes) & set(notes[start - 1].lanes)
+        if lifts or sum(len(g) for g in groups[start:last + 1]) < cfg.min_phrase_notes:
             start = last = None
             return
         nxt = notes[i_end].beat if i_end < len(notes) else notes[last].beat + 1.0

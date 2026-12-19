@@ -9,8 +9,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Festival OD")]
 [assembly: AssemblyProduct("Festival OD")]
-[assembly: AssemblyVersion("0.10.0.0")]
-[assembly: AssemblyInformationalVersion("0.10.0-beta")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyInformationalVersion("1.0.0")]
 
 // The command line: the automatic mode, one song's plan, the capture modes and the tests (--help).
 public static class Program

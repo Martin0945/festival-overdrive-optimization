@@ -184,6 +184,13 @@ class FcapSource:
             times[rid].append(t)
             offs[rid].append(pos)
             pos += size[rid]
+        start = head.get("start_from")                 # the song was started over from the pause menu: only the last try
+        if start is not None:
+            for rid in self.regions:
+                keep = [i for i, x in enumerate(times[rid]) if x >= start]
+                times[rid] = [times[rid][i] for i in keep]
+                offs[rid] = [offs[rid][i] for i in keep]
+            self.keys = [k for k in self.keys if k[0] >= start]
         buf = np.frombuffer(raw, dtype=np.uint8)
         self.times = {rid: np.asarray(v, dtype=np.float64) for rid, v in times.items()}
         self.data = {rid: np.stack([buf[o:o + size[rid]].reshape(region_shape(self.regions[rid])) for o in offs[rid]])

@@ -519,39 +519,70 @@ public class OdOverlay : Form
     int wrongLock;
 
     // ---- the pause menu: resumed, or the song started over from it (the game's "Restart", without F9)
-    // After the pause the first PostNotes screen notes on the highway are fitted twice: the song going on (the clock moved by the pause,
-    // a few seconds back for the countdown) and the song from its start (+-3 s). The start wins with 7 of 10 notes and 3 more
-    // than going on: the advice starts over with the flawless plan, as after F9. Otherwise the clock takes the best offset.
+    // After the pause the first PostNotes screen notes on the highway are fitted to the song's start (+-3 s): with advice to the
+    // plan's first notes, else (a song being recognised or learned) to the first notes seen in this take. With advice they
+    // are also fitted to the song going on (the clock moved by the pause, a few seconds back for the countdown). The start
+    // wins with 70 % of the notes (and with advice 3 more than going on): the take holds the song from the pause on
+    // (Recorder.StartFrom) and the advice starts over with the flawless plan, as after F9; going on moves the clock if needed.
     const int PostNotes = 10;
-    double pauseFrom = double.NaN, pauseLen; bool afterPause;
-    readonly List<KeyValuePair<double, int>> post = new List<KeyValuePair<double, int>>();     // screen notes after the pause
+    double pauseFrom = double.NaN, pauseEnd, pauseLen; bool afterPause;
+    readonly List<KeyValuePair<double, int>> post = new List<KeyValuePair<double, int>>();      // screen notes after the pause
+    readonly List<KeyValuePair<double, int>> songStart = new List<KeyValuePair<double, int>>(); // the take's first screen notes
+    bool Advised { get { return state == Advice && armed && !double.IsNaN(t0); } }
     void WatchPause(double t)      // inside lk, ~5 times a second
     {
-        if (state != Advice || !armed || double.IsNaN(t0) || Cap == null) { pauseFrom = double.NaN; return; }
+        bool on = Cap != null && (Advised || (state == Listening || state == Learning) && songStart.Count >= PostNotes);
+        if (!on) { pauseFrom = double.NaN; return; }
         if (Cap.Paused) { if (double.IsNaN(pauseFrom)) { pauseFrom = t; Say(t, "Pause menu"); } return; }
         if (double.IsNaN(pauseFrom)) return;
-        pauseLen = t - pauseFrom; pauseFrom = double.NaN; afterPause = true; post.Clear();
+        pauseEnd = t; pauseLen = t - pauseFrom; pauseFrom = double.NaN; afterPause = true; post.Clear();
         Say(t, string.Format(CultureInfo.InvariantCulture, "Pause menu closed after {0:0.0} s", pauseLen));
     }
 
     int PostFit(double o) { int n = 0; foreach (var p in post) if (LaneMatch(p.Key + TravelS - t0 - o, p.Value, null)) n++; return n; }
-    bool AfterPause()              // inside lk, from PostNotes notes on; true = the song was started over
+    int StartFit(double o)         // post notes matching the take's first notes shifted by o (same lane, 60 ms)
     {
+        int n = 0;
+        foreach (var p in post)
+            foreach (var s in songStart)
+                if (s.Value == p.Value && Math.Abs(p.Key - o - s.Key) <= 0.06) { n++; break; }
+        return n;
+    }
+    bool AfterPause()              // inside lk, from PostNotes notes on; true = started over with advice (the notes went in)
+    {
+        int need = (int)Math.Ceiling(0.7 * post.Count);
+        if (!Advised)
+        {   // recognising or learning: no plan, the song's own start
+            if (state != Listening && state != Learning || songStart.Count < PostNotes) { afterPause = false; return false; }
+            double o0 = post[0].Key - songStart[0].Key; int nS = -1;
+            for (double o = o0 - 3; o <= o0 + 3; o += 0.01) nS = Math.Max(nS, StartFit(o));
+            if (nS >= need)
+            {
+                afterPause = false;
+                Say(post[0].Key, string.Format(CultureInfo.InvariantCulture, "The song was started over from the pause menu ({0} of {1} notes fit its start): the take starts again at {2:0.0} s", nS, post.Count, pauseEnd));
+                Cap.StartFrom(pauseEnd);
+                songStart.Clear(); songStart.AddRange(post);
+                if (state == Listening) { early.Clear(); early.AddRange(post); }
+            }
+            else if (post.Count >= 30) afterPause = false;      // the song went on
+            return false;
+        }
         double oR = corr; int nR = -1;
         for (double o = corr - 4; o <= corr + pauseLen + 2; o += 0.01) { int n = PostFit(o); if (n > nR) { nR = n; oR = o; } }
-        double o0 = post[0].Key + TravelS - t0 - nt[0], oS = o0; int nS = -1;
-        for (double o = o0 - 3; o <= o0 + 3; o += 0.01) { int n = PostFit(o); if (n > nS) { nS = n; oS = o; } }
-        int need = (int)Math.Ceiling(0.7 * post.Count);
-        if (nS >= need && nS >= nR + 3 && Math.Abs(oS - oR) > 1)
+        double o1 = post[0].Key + TravelS - t0 - nt[0]; int nA = -1;
+        for (double o = o1 - 3; o <= o1 + 3; o += 0.01) nA = Math.Max(nA, PostFit(o));
+        if (nA >= need && nA >= nR + 3)
         {
             afterPause = false;
-            Say(post[0].Key, string.Format(CultureInfo.InvariantCulture, "The song was started over from the pause menu ({0} of {1} notes fit its start, {2} the song going on): the advice starts over", nS, post.Count, nR));
+            Say(post[0].Key, string.Format(CultureInfo.InvariantCulture, "The song was started over from the pause menu ({0} of {1} notes fit its start, {2} the song going on): the advice starts over", nA, post.Count, nR));
+            Cap.StartFrom(pauseEnd);
             var notes = new List<KeyValuePair<double, int>>(post);
+            songStart.Clear(); songStart.AddRange(post);
             SetPlan(flawless, true);                         // t0 = NaN: the first of these notes sets the clock again
             foreach (var p in notes) ScreenNote(p.Key, p.Value);
             return true;
         }
-        if (nR >= need && nR >= nS + 3)
+        if (nR >= need && nR >= nA + 3)
         {   // the song went on
             afterPause = false;
             if (Math.Abs(oR - corr) > 0.3)
@@ -604,7 +635,14 @@ public class OdOverlay : Form
                     if (state == Listening && (n == 10 || n == 15 || n == 20 || n == 30)) check = new List<KeyValuePair<double, int>>(early);
                 }
             }
-            if (armed) ScreenNote(ts, lane);
+            if (state != Fixed && !afterPause && songStart.Count < 60) songStart.Add(new KeyValuePair<double, int>(ts, lane));
+            bool fed = false;
+            if (afterPause && Cap != null && Cap.Rings >= Cap.MinRings)      // flashes before the highway is back are no notes
+            {
+                post.Add(new KeyValuePair<double, int>(ts, lane));
+                if (post.Count >= PostNotes) fed = AfterPause();             // started over in Advice: these notes went in already
+            }
+            if (armed && !fed) ScreenNote(ts, lane);
         }
         if (check == null) return;
         if (SyncOcr) ByNotes(check, ts); else ThreadPool.QueueUserWorkItem(o => ByNotes(check, ts));
@@ -618,11 +656,6 @@ public class OdOverlay : Form
             screenSeen = true; hist.Clear(); locked = false;
         }
         if (double.IsNaN(t0)) { t0 = hit; return; }                 // first note of the song
-        if (afterPause && Cap != null && Cap.Rings >= Cap.MinRings)      // flashes before the highway is back are no notes
-        {
-            post.Add(new KeyValuePair<double, int>(ts, lane));
-            if (post.Count >= PostNotes && AfterPause()) return;      // started over: these notes are in the new clock already
-        }
         hist.Add(new KeyValuePair<double, int>(hit - t0, lane));
         if (hist.Count > 24) hist.RemoveAt(0);
         Resync();
@@ -688,7 +721,7 @@ public class OdOverlay : Form
             state = forceLearn ? Learning : Listening; fixedLearn = forceLearn; forceLearn = false;
             armed = false; plan = null; byText = false; note = fixedLearn ? "learning it again (F8)" : ""; againFolder = "";
             if (!double.IsNaN(NewTravelS)) { TravelS = NewTravelS; NewTravelS = double.NaN; }
-            early.Clear(); earlyKeys.Clear(); match = new SongMatch(Songs);
+            early.Clear(); earlyKeys.Clear(); songStart.Clear(); afterPause = false; pauseFrom = double.NaN; match = new SongMatch(Songs);
             songT = t; ocrT = -1e9; endT = double.NaN; takeNotes = 0; statsHits = 0; hudRead = ""; hudTexts.Clear(); roadT = t; otherText = 0;
         }
         Say(t, "Song started" + (fixedLearn ? ": learning it again (F8)" : ""));

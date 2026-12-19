@@ -1,14 +1,14 @@
 @echo off
 rem Builds ..\FestivalOD\ : FestivalOD.exe (the C# compiler of Windows, nothing to install) and analyze\ (PyInstaller).
 rem Usage: build.cmd [--no-analyze | --zip]      --no-analyze = only the exe, analyze\ stays as it is
-rem                                            --zip = everything, packed as build\FestivalOD-0.10.0.zip
+rem                                            --zip = everything, packed as build\FestivalOD-1.0.0.zip
 setlocal
 cd /d "%~dp0"
 set "OUT=..\FestivalOD"
 if defined FOD_OUT set "OUT=%FOD_OUT%"
 set "ANALYZE=1"
 set "ZIP="
-set "VERSION=0.10.0"
+set "VERSION=1.0.0"
 if "%~1"=="" goto start
 if /i "%~1"=="--no-analyze" (set "ANALYZE=" & goto start)
 if /i "%~1"=="--zip" (set "ZIP=1" & goto start)

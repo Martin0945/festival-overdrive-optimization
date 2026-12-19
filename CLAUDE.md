@@ -156,6 +156,11 @@ values above; with them the robust-plan run (1 miss, late first press that swall
   0.2 s are holds. Found 10 lifts missed on Bling-Bang-Bang-Born (4 behind glowing notes), nothing false on the
   other 9 recordings.
 - Lost phrases: the Overdrive bar (y 903/905) must jump +10 % after a phrase's last note, otherwise a warning.
+- **A phrase can be one chord** (Lead, Waka Waka 2026-12-19): a lone glowing 2-note chord made the bar jump +25 %; the phrase minimum
+  (`min_phrase_notes` 2) counted chords as one note and dropped four such phrases (5 of 9 found). The plan then counted on less
+  Overdrive: three needless "new plans" when the screen bar was higher, and a phrase completed on a full bar. Now the notes of a chord
+  count, except a lone pale chord <= 0.15 s behind a chord in the same lanes (its lifts: Imperial March had four). All other takes and
+  videos: no change. The misses the ring read during Waka Waka's second Overdrive were real (presses 105-130 ms off the chart).
 - Tempo: `--bpm auto` fits one constant grid to the beat lines; `tempo_drift` checks 20 s windows. Only when a
   window deviates, `fit_tempo_map` numbers the beat lines (each counted from its neighbour with the local period,
   off-grid lines dropped, beats across a break rounded) and fits a continuous piecewise-linear beats(t) with a knot
@@ -320,6 +325,11 @@ changes measure numbers.
   plan, as after F9; going on moves the clock when needed. Test: `tofcap` pieces spliced (basket_case_failed paused at 55 s, then
   the song from its start: "started over", the misses at the same song times as the first time; basket_case with that pause put in
   at 60 s: "the clock is moved +1.24 s", song end 1.3 s later); 5 game takes and Misery Business: nothing.
+  In game 2026-12-19 a restart while learning (No Scrubs) went unseen: the watch ran only with advice. Now also while a song is
+  recognised or learned: the notes after the pause are fitted to the take's own first notes (`songStart`), 70 % = started over.
+  The take gets a note record `{"start_from": t}` (`Recorder.StartFrom`, the pause's end) and `FcapSource` drops every record
+  before it, keys too, so the analysis sees only the last try (spliced Basket Case: the same 173 notes and 5 phrases as the
+  take alone, no pause warning; that old capture ends its song at the 28 s break).
 - **Clean up** (settings, Recordings): the size of `recordings\` and of the `live_*.fcap` no song lists in its plan.txt
   ("Learn captures"), older than 30 min; the button moves those to the Recycle Bin (asks first, not during an analysis). Videos and
   other files stay. On 2026-12-18: 3.3 GB, 1.2 GB (28 takes) not needed.
@@ -357,7 +367,7 @@ changes measure numbers.
   0.11-0.19 ms per picture, at most ~7 ms (the report: "Following the notes: ..."). NOT tried: a game above 60 fps with the frame.
 - NOT checked: the game's fps with the frame, speed 2 from a real picture.
 
-## Re-planning after a miss (v0.10, 2026-12-18; NOT tried in game yet)
+## Re-planning after a miss (v0.10, 2026-12-18; in game since 2026-12-18)
 - **Multiplier ring** (`video/ring.py`, `app/Ring.cs`, region `mult` id 10 = 269 packed samples, 807 B a frame, ~3.7 MB a take):
   arc = ellipse centre (967.5, 949.5), half axes 50 x 40.5, from ~5 deg left of the top clockwise in tenths, one step per hit note
   (chord notes separately); the 10th note empties it and lights one more segment under the ring (5 on Tap Vocals, 3 on Lead, found
